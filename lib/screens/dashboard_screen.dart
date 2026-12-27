@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
-import '../models/product.dart';
 import '../providers/store_providers.dart';
+import '../services/offline_sync_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/agent_chat_sheet.dart';
 import '../widgets/product_identity_card.dart';
@@ -10,7 +10,7 @@ import 'create_transaction_screen.dart';
 import 'product_detail_screen.dart';
 import 'settings_screen.dart';
 
-class DashboardScreen extends ConsumerWidget {
+class DashboardScreen extends ConsumerStatefulWidget {
   final VoidCallback onNavigateToLowStock;
 
   const DashboardScreen({
@@ -19,9 +19,34 @@ class DashboardScreen extends ConsumerWidget {
   });
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<DashboardScreen> createState() => _DashboardScreenState();
+}
+
+class _DashboardScreenState extends ConsumerState<DashboardScreen> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && OfflineSyncEngine().isOnline && isDataStale(ref)) {
+        ref.read(productsNotifierProvider.notifier).loadProducts();
+        ref.read(eventsNotifierProvider.notifier).loadEvents();
+        ref.read(ledgerNotifierProvider.notifier).loadLedger();
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.listen(syncRefreshProvider, (_, __) {
+      if (mounted && OfflineSyncEngine().isOnline) {
+        ref.read(productsNotifierProvider.notifier).loadProducts();
+        ref.read(eventsNotifierProvider.notifier).loadEvents();
+        ref.read(ledgerNotifierProvider.notifier).loadLedger();
+      }
+    });
+
     final productsAsync = ref.watch(productsNotifierProvider);
-    final ledgerAsync = ref.watch(ledgerNotifierProvider);
+    final dailySummary = ref.watch(dailySummaryProvider);
     final currencyFormatter = NumberFormat.currency(symbol: '₹', locale: 'en_IN', decimalDigits: 0);
 
     return Scaffold(
@@ -67,162 +92,169 @@ class DashboardScreen extends ConsumerWidget {
           ),
         ],
       ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(AppDimens.screenPaddingH),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Balanced 2-Button Row (Sales & Purchase)
-            Row(
-              children: [
-                Expanded(
-                  child: SizedBox(
-                    height: 52,
-                    child: ElevatedButton.icon(
-                      onPressed: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(builder: (_) => const CreateTransactionScreen(initialIsSale: true)),
-                        );
-                      },
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.saleEmerald,
-                        foregroundColor: Colors.white,
-                        elevation: 0,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      body: RefreshIndicator(
+        color: AppColors.purchaseBlue,
+        onRefresh: () async {
+          OfflineSyncEngine().updateReachability(true, 'Manual Refresh');
+          try {
+            await ref.read(productsNotifierProvider.notifier).loadProducts(forceRefresh: true);
+            await ref.read(eventsNotifierProvider.notifier).loadEvents(forceRefresh: true);
+            await ref.read(ledgerNotifierProvider.notifier).loadLedger(forceRefresh: true);
+          } catch (_) {}
+        },
+        child: SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.all(AppDimens.screenPaddingH),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Balanced 2-Button Row (Sales & Purchase)
+              Row(
+                children: [
+                  Expanded(
+                    child: SizedBox(
+                      height: 52,
+                      child: ElevatedButton.icon(
+                        onPressed: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(builder: (_) => const CreateTransactionScreen(initialIsSale: true)),
+                          );
+                        },
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.saleEmerald,
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        ),
+                        icon: const Icon(Icons.north_east_rounded, size: 20),
+                        label: const Text('Sales', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 15)),
                       ),
-                      icon: const Icon(Icons.north_east_rounded, size: 20),
-                      label: const Text('Sales', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 15)),
                     ),
                   ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: SizedBox(
-                    height: 52,
-                    child: ElevatedButton.icon(
-                      onPressed: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(builder: (_) => const CreateTransactionScreen(initialIsSale: false)),
-                        );
-                      },
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.purchaseBlue,
-                        foregroundColor: Colors.white,
-                        elevation: 0,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: SizedBox(
+                      height: 52,
+                      child: ElevatedButton.icon(
+                        onPressed: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(builder: (_) => const CreateTransactionScreen(initialIsSale: false)),
+                          );
+                        },
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.purchaseBlue,
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        ),
+                        icon: const Icon(Icons.south_west_rounded, size: 20),
+                        label: const Text('Purchase', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 15)),
                       ),
-                      icon: const Icon(Icons.south_west_rounded, size: 20),
-                      label: const Text('Purchase', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 15)),
                     ),
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
+                ],
+              ),
+              const SizedBox(height: 16),
 
-            // Bento 2x2 KPI Grid
-            productsAsync.when(
-              data: (products) {
-                final ledger = ledgerAsync.value ?? [];
-                final todaySales = ledger
-                    .where((l) => l.type == LedgerType.sale)
-                    .fold<double>(0.0, (sum, l) => sum + l.amount);
-                final todayPurchases = ledger
-                    .where((l) => l.type == LedgerType.purchase)
-                    .fold<double>(0.0, (sum, l) => sum + l.amount);
-                final totalValuation = products.fold<double>(0.0, (sum, p) => sum + p.stockValuation);
-                final lowStockProducts = products.where((p) => p.isLowStock).toList();
+              // Bento 2x2 KPI Grid
+              productsAsync.when(
+                data: (products) {
+                  final todaySales = dailySummary.todaySales;
+                  final todayPurchases = dailySummary.todayPurchases;
+                  final totalValuation = products.fold<double>(0.0, (sum, p) => sum + p.stockValuation);
+                  final lowStockProducts = products.where((p) => p.isLowStock).toList();
 
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // Bento Row 1
-                    Row(
-                      children: [
-                        _buildBentoKpiCard(
-                          title: "TODAY'S SALES",
-                          value: currencyFormatter.format(todaySales),
-                          icon: Icons.payments_outlined,
-                          iconColor: AppColors.saleEmerald,
-                          iconBg: AppColors.saleEmeraldSoft,
-                        ),
-                        const SizedBox(width: 12),
-                        _buildBentoKpiCard(
-                          title: "TODAY'S PURCHASES",
-                          value: currencyFormatter.format(todayPurchases),
-                          icon: Icons.archive_outlined,
-                          iconColor: AppColors.purchaseBlue,
-                          iconBg: AppColors.purchaseBlueSoft,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-
-                    // Bento Row 2
-                    Row(
-                      children: [
-                        _buildBentoKpiCard(
-                          title: "LOW STOCK ALERTS",
-                          value: '${lowStockProducts.length} Items',
-                          icon: Icons.warning_amber_rounded,
-                          iconColor: AppColors.dangerRose,
-                          iconBg: AppColors.dangerRoseSoft,
-                        ),
-                        const SizedBox(width: 12),
-                        _buildBentoKpiCard(
-                          title: "TOTAL VALUATION",
-                          value: currencyFormatter.format(totalValuation),
-                          icon: Icons.inventory_2_outlined,
-                          iconColor: AppColors.brandTeal,
-                          iconBg: const Color(0xFFCCFBF1),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 20),
-
-                    // Low Stock Alert Feed Section
-                    if (lowStockProducts.isNotEmpty) ...[
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // Bento Row 1
                       Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Row(
-                            children: [
-                              const Icon(Icons.warning_amber_rounded, color: AppColors.dangerRose, size: 18),
-                              const SizedBox(width: 6),
-                              Text(
-                                'Low Stock Attention (${lowStockProducts.length})',
-                                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: AppColors.inkPrimary),
-                              ),
-                            ],
+                          _buildBentoKpiCard(
+                            title: "TODAY'S SALES",
+                            value: currencyFormatter.format(todaySales),
+                            icon: Icons.payments_outlined,
+                            iconColor: AppColors.saleEmerald,
+                            iconBg: AppColors.saleEmeraldSoft,
                           ),
-                          TextButton(
-                            onPressed: onNavigateToLowStock,
-                            child: const Text('View All in Stock ›', style: TextStyle(fontWeight: FontWeight.bold)),
+                          const SizedBox(width: 12),
+                          _buildBentoKpiCard(
+                            title: "TODAY'S PURCHASES",
+                            value: currencyFormatter.format(todayPurchases),
+                            icon: Icons.archive_outlined,
+                            iconColor: AppColors.purchaseBlue,
+                            iconBg: AppColors.purchaseBlueSoft,
                           ),
                         ],
                       ),
-                      const SizedBox(height: 8),
-                      Column(
-                        children: lowStockProducts.take(3).map((p) {
-                          return ProductIdentityCard(
-                            product: p,
-                            onTap: () => Navigator.push(
-                              context,
-                              MaterialPageRoute(builder: (_) => ProductDetailScreen(product: p)),
-                            ),
-                          );
-                        }).toList(),
+                      const SizedBox(height: 12),
+
+                      // Bento Row 2
+                      Row(
+                        children: [
+                          _buildBentoKpiCard(
+                            title: "LOW STOCK ALERTS",
+                            value: '${lowStockProducts.length} Items',
+                            icon: Icons.warning_amber_rounded,
+                            iconColor: AppColors.dangerRose,
+                            iconBg: AppColors.dangerRoseSoft,
+                          ),
+                          const SizedBox(width: 12),
+                          _buildBentoKpiCard(
+                            title: "TOTAL VALUATION",
+                            value: currencyFormatter.format(totalValuation),
+                            icon: Icons.inventory_2_outlined,
+                            iconColor: AppColors.brandTeal,
+                            iconBg: const Color(0xFFCCFBF1),
+                          ),
+                        ],
                       ),
+                      const SizedBox(height: 20),
+
+                      // Low Stock Alert Feed Section
+                      if (lowStockProducts.isNotEmpty) ...[
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Row(
+                              children: [
+                                const Icon(Icons.warning_amber_rounded, color: AppColors.dangerRose, size: 18),
+                                const SizedBox(width: 6),
+                                Text(
+                                  'Low Stock Attention (${lowStockProducts.length})',
+                                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: AppColors.inkPrimary),
+                                ),
+                              ],
+                            ),
+                            TextButton(
+                              onPressed: widget.onNavigateToLowStock,
+                              child: const Text('View All in Stock ›', style: TextStyle(fontWeight: FontWeight.bold)),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Column(
+                          children: lowStockProducts.take(3).map((p) {
+                            return ProductIdentityCard(
+                              product: p,
+                              onTap: () => Navigator.push(
+                                context,
+                                MaterialPageRoute(builder: (_) => ProductDetailScreen(product: p)),
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                      ],
                     ],
-                  ],
-                );
-              },
-              loading: () => const Center(child: CircularProgressIndicator()),
-              error: (_, __) => const SizedBox(),
-            ),
-          ],
+                  );
+                },
+                loading: () => const Center(child: CircularProgressIndicator()),
+                error: (_, __) => const SizedBox(),
+              ),
+            ],
+          ),
         ),
       ),
     );

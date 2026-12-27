@@ -19,16 +19,16 @@ class ApiException implements Exception {
 }
 
 abstract class StoreRepository {
-  Future<Map<String, List<String>>> getAttributes();
-  Future<List<Product>> getProducts();
+  Future<Map<String, List<String>>> getAttributes({bool forceRefresh = false});
+  Future<List<Product>> getProducts({bool forceRefresh = false});
   Future<Product> addProduct(Product product);
   Future<Product> updateProduct(String id, Map<String, dynamic> updates);
   Future<List<LedgerEntry>> createTransaction(TransactionRequest request);
-  Future<List<TransactionEvent>> getTransactionEvents();
+  Future<List<TransactionEvent>> getTransactionEvents({bool forceRefresh = false});
   Future<TransactionEvent> updateTransactionEvent(String id, Map<String, dynamic> updates);
   Future<bool> deleteTransactionEvent(String id);
   Future<LedgerEntry> adjustStock(String productId, double delta, String reason);
-  Future<List<LedgerEntry>> getLedger();
+  Future<List<LedgerEntry>> getLedger({bool forceRefresh = false});
   Stream<String> chatWithAgent(String message);
 }
 
@@ -259,7 +259,7 @@ class MockStoreRepository implements StoreRepository {
   }
 
   @override
-  Future<Map<String, List<String>>> getAttributes() async {
+  Future<Map<String, List<String>>> getAttributes({bool forceRefresh = false}) async {
     await Future.delayed(const Duration(milliseconds: 30));
     return {
       'materials': List.unmodifiable(_materials),
@@ -268,7 +268,7 @@ class MockStoreRepository implements StoreRepository {
   }
 
   @override
-  Future<List<Product>> getProducts() async {
+  Future<List<Product>> getProducts({bool forceRefresh = false}) async {
     await Future.delayed(const Duration(milliseconds: 50));
     return List.unmodifiable(_products);
   }
@@ -377,7 +377,7 @@ class MockStoreRepository implements StoreRepository {
   }
 
   @override
-  Future<List<TransactionEvent>> getTransactionEvents() async {
+  Future<List<TransactionEvent>> getTransactionEvents({bool forceRefresh = false}) async {
     await Future.delayed(const Duration(milliseconds: 50));
     return List.unmodifiable(_transactionEvents);
   }
@@ -544,7 +544,7 @@ class MockStoreRepository implements StoreRepository {
   }
 
   @override
-  Future<List<LedgerEntry>> getLedger() async {
+  Future<List<LedgerEntry>> getLedger({bool forceRefresh = false}) async {
     await Future.delayed(const Duration(milliseconds: 50));
     return List.unmodifiable(_ledger);
   }
@@ -603,15 +603,19 @@ class MockStoreRepository implements StoreRepository {
 class ApiStoreRepository implements StoreRepository {
   final Dio dio;
   final Map<String, Future<dynamic>> _inFlightMutations = {};
+  DateTime? _lastFetchedAt;
+
+  DateTime? get lastFetchedAt => _lastFetchedAt;
+  void clearLastFetchedAt() => _lastFetchedAt = null;
 
   ApiStoreRepository({
-    String baseUrl = 'http://10.0.2.2:8080/api/v1',
+    String baseUrl = 'http://localhost:8080/api/v1',
     Dio? client,
   }) : dio = client ??
             Dio(BaseOptions(
               baseUrl: baseUrl,
-              connectTimeout: const Duration(seconds: 10),
-              receiveTimeout: const Duration(seconds: 10),
+              connectTimeout: const Duration(seconds: 2),
+              receiveTimeout: const Duration(seconds: 1),
               headers: {'Content-Type': 'application/json'},
             )) {
     dio.interceptors.add(
@@ -681,7 +685,7 @@ class ApiStoreRepository implements StoreRepository {
       ),
     );
 
-    // Initialize auto sync listener
+    // Initialize auto sync listener & periodic health check
     OfflineSyncEngine().initAutoSync(dio);
   }
 
@@ -705,15 +709,19 @@ class ApiStoreRepository implements StoreRepository {
     }
   }
 
-  bool _isNetworkError(dynamic e) {
+  bool _isNetworkOrServerDownError(dynamic e) {
     if (e is DioException) {
-      return e.type == DioExceptionType.connectionTimeout ||
+      final isTimeoutOrConn = e.type == DioExceptionType.connectionTimeout ||
           e.type == DioExceptionType.sendTimeout ||
           e.type == DioExceptionType.receiveTimeout ||
           e.type == DioExceptionType.connectionError ||
-          e.error is SocketException;
+          e.error is SocketException ||
+          e.error is TimeoutException;
+      final isServerDown = e.response != null &&
+          (e.response!.statusCode == 502 || e.response!.statusCode == 503 || e.response!.statusCode == 504);
+      return isTimeoutOrConn || isServerDown;
     }
-    return e is SocketException;
+    return e is SocketException || e is TimeoutException;
   }
 
   List<String> _parseStringList(dynamic raw) {
@@ -755,10 +763,22 @@ class ApiStoreRepository implements StoreRepository {
   }
 
   @override
-  Future<Map<String, List<String>>> getAttributes() async {
+  Future<Map<String, List<String>>> getAttributes({bool forceRefresh = false}) async {
     final engine = OfflineSyncEngine();
+    if (!forceRefresh && !engine.isOnline) {
+      final cached = await engine.loadSnapshot('cached_attributes');
+      if (cached.isNotEmpty) {
+        return {
+          'materials': _parseStringList(cached.first['materials']),
+          'brands': _parseStringList(cached.first['brands']),
+        };
+      }
+      return {'materials': [], 'brands': []};
+    }
+
     try {
       final response = await dio.get('/attributes');
+      engine.updateReachability(true, 'Online');
       final data = response.data;
       if (data is Map<String, dynamic>) {
         final mapData = _extractMap(data);
@@ -784,10 +804,20 @@ class ApiStoreRepository implements StoreRepository {
   }
 
   @override
-  Future<List<Product>> getProducts() async {
+  Future<List<Product>> getProducts({bool forceRefresh = false}) async {
     final engine = OfflineSyncEngine();
+    if (!forceRefresh && !engine.isOnline) {
+      final cached = await engine.loadSnapshot('cached_products');
+      if (cached.isNotEmpty) {
+        return cached.map((json) => Product.fromJson(json)).toList();
+      }
+      return [];
+    }
+
     try {
       final response = await dio.get('/products');
+      engine.updateReachability(true, 'Online');
+      _lastFetchedAt = DateTime.now();
       final List list = _extractList(response.data);
       final products = list.map((json) => Product.fromJson(json as Map<String, dynamic>)).toList();
       await engine.saveSnapshot('cached_products', products.map((p) => p.toJson()).toList());
@@ -797,7 +827,7 @@ class ApiStoreRepository implements StoreRepository {
       if (cached.isNotEmpty) {
         return cached.map((json) => Product.fromJson(json)).toList();
       }
-      if (_isNetworkError(e)) return [];
+      if (_isNetworkOrServerDownError(e)) return [];
       rethrow;
     }
   }
@@ -808,7 +838,11 @@ class ApiStoreRepository implements StoreRepository {
     return _deduplicatedMutation<Product>(key, (idempotencyKey) async {
       final engine = OfflineSyncEngine();
       try {
-        final options = Options(headers: {'X-Idempotency-Key': idempotencyKey});
+        final options = Options(
+          sendTimeout: const Duration(seconds: 6),
+          receiveTimeout: const Duration(seconds: 1),
+          headers: {'X-Idempotency-Key': idempotencyKey},
+        );
         final response = await dio.post('/products', data: product.toJson(), options: options);
         final map = _extractMap(response.data);
         final created = Product.fromJson(map.isNotEmpty ? map : (response.data as Map<String, dynamic>));
@@ -819,7 +853,8 @@ class ApiStoreRepository implements StoreRepository {
 
         return created;
       } on DioException catch (e) {
-        if (_isNetworkError(e)) {
+        if (_isNetworkOrServerDownError(e)) {
+          engine.updateReachability(false, 'Server unreachable');
           final tempId = 'local_${const Uuid().v4()}';
           final offlineProduct = product.copyWith(id: tempId);
 
@@ -851,7 +886,11 @@ class ApiStoreRepository implements StoreRepository {
     return _deduplicatedMutation<Product>(key, (idempotencyKey) async {
       final engine = OfflineSyncEngine();
       try {
-        final options = Options(headers: {'X-Idempotency-Key': idempotencyKey});
+        final options = Options(
+          sendTimeout: const Duration(seconds: 6),
+          receiveTimeout: const Duration(seconds: 1),
+          headers: {'X-Idempotency-Key': idempotencyKey},
+        );
         final response = await dio.patch('/products/$id', data: updates, options: options);
         final map = _extractMap(response.data);
         final updated = Product.fromJson(map.isNotEmpty ? map : (response.data as Map<String, dynamic>));
@@ -865,7 +904,8 @@ class ApiStoreRepository implements StoreRepository {
 
         return updated;
       } on DioException catch (e) {
-        if (_isNetworkError(e)) {
+        if (_isNetworkOrServerDownError(e)) {
+          engine.updateReachability(false, 'Server unreachable');
           await engine.enqueueOperation(SyncOperation(
             opId: idempotencyKey,
             type: 'UPDATE_PRODUCT',
@@ -903,12 +943,17 @@ class ApiStoreRepository implements StoreRepository {
     return _deduplicatedMutation<List<LedgerEntry>>(key, (idempotencyKey) async {
       final engine = OfflineSyncEngine();
       try {
-        final options = Options(headers: {'X-Idempotency-Key': idempotencyKey});
+        final options = Options(
+          sendTimeout: const Duration(seconds: 6),
+          receiveTimeout: const Duration(seconds: 1),
+          headers: {'X-Idempotency-Key': idempotencyKey},
+        );
         final response = await dio.post('/transactions', data: request.toJson(), options: options);
         final List list = _extractList(response.data);
         return list.map((json) => LedgerEntry.fromJson(json as Map<String, dynamic>)).toList();
       } on DioException catch (e) {
-        if (_isNetworkError(e)) {
+        if (_isNetworkOrServerDownError(e)) {
+          engine.updateReachability(false, 'Server unreachable');
           await engine.enqueueOperation(SyncOperation(
             opId: idempotencyKey,
             type: 'CREATE_TRANSACTION',
@@ -941,21 +986,112 @@ class ApiStoreRepository implements StoreRepository {
     });
   }
 
-  @override
-  Future<List<TransactionEvent>> getTransactionEvents() async {
+  Future<List<TransactionEvent>> _getPendingOfflineTransactionEvents() async {
     final engine = OfflineSyncEngine();
+    final queue = await engine.getQueue();
+    final List<TransactionEvent> pendingEvents = [];
+
+    for (final op in queue) {
+      if (op.type == 'CREATE_TRANSACTION') {
+        final payload = op.payload;
+        final typeStr = (payload['type'] as String? ?? 'SALE').toUpperCase();
+        final partyName = payload['partyName'] as String? ?? payload['party_name'] as String?;
+        final note = payload['note'] as String? ?? payload['notes'] as String?;
+        final List rawItems = payload['items'] as List? ?? [];
+
+        final List<TransactionEventItem> items = [];
+        double total = 0.0;
+
+        for (final itemMap in rawItems) {
+          if (itemMap is Map) {
+            final m = Map<String, dynamic>.from(itemMap);
+            final pName = m['productName'] as String? ?? m['product_name'] as String? ?? 'Utensil Item';
+            final qty = (m['quantity'] as num? ?? 0.0).toDouble();
+            final price = (m['unitPrice'] as num? ?? m['unit_price'] as num? ?? 0.0).toDouble();
+            final unit = UnitType.fromString(m['unit']?.toString());
+            final lineTotal = qty * price;
+            total += lineTotal;
+
+            items.add(TransactionEventItem(
+              productId: m['productId']?.toString() ?? m['product_id']?.toString() ?? '',
+              productName: pName,
+              quantity: qty,
+              unit: unit,
+              unitPrice: price,
+              lineTotal: lineTotal,
+            ));
+          }
+        }
+
+        final billNo = 'PENDING-${op.opId.length >= 6 ? op.opId.substring(0, 6).toUpperCase() : "SYNC"}';
+
+        pendingEvents.add(TransactionEvent(
+          id: op.opId,
+          billNumber: billNo,
+          type: typeStr == 'SALE' ? LedgerType.sale : LedgerType.purchase,
+          partyName: partyName,
+          date: op.createdAt,
+          items: items,
+          totalAmount: total,
+          note: note != null ? '$note (Pending Sync)' : 'Pending Sync',
+        ));
+      } else if (op.type == 'ADJUST_STOCK') {
+        final payload = op.payload;
+        final productId = payload['productId']?.toString() ?? payload['product_id']?.toString() ?? '';
+        final delta = (payload['delta'] as num? ?? 0.0).toDouble();
+        final reason = payload['reason'] as String? ?? 'Adjustment';
+
+        pendingEvents.add(TransactionEvent(
+          id: op.opId,
+          billNumber: 'ADJ-${op.opId.length >= 6 ? op.opId.substring(0, 6).toUpperCase() : "SYNC"}',
+          type: LedgerType.adjustment,
+          partyName: null,
+          date: op.createdAt,
+          items: [
+            TransactionEventItem(
+              productId: productId,
+              productName: 'Inventory Item',
+              quantity: delta,
+              unit: UnitType.pcs,
+              unitPrice: 0.0,
+              lineTotal: 0.0,
+            ),
+          ],
+          totalAmount: 0.0,
+          note: '$reason (Pending Sync)',
+        ));
+      }
+    }
+
+    return pendingEvents;
+  }
+
+  @override
+  Future<List<TransactionEvent>> getTransactionEvents({bool forceRefresh = false}) async {
+    final engine = OfflineSyncEngine();
+    final pendingEvents = await _getPendingOfflineTransactionEvents();
+    if (!forceRefresh && !engine.isOnline) {
+      final cached = await engine.loadSnapshot('cached_transactions');
+      final List<TransactionEvent> events = cached.isNotEmpty
+          ? cached.map((json) => TransactionEvent.fromJson(json)).toList()
+          : [];
+      return [...pendingEvents, ...events];
+    }
+
     try {
       final response = await dio.get('/transactions');
+      engine.updateReachability(true, 'Online');
+      _lastFetchedAt = DateTime.now();
       final List list = _extractList(response.data);
       final events = list.map((json) => TransactionEvent.fromJson(json as Map<String, dynamic>)).toList();
       await engine.saveSnapshot('cached_transactions', events.map((e) => e.toJson()).toList());
-      return events;
+      return [...pendingEvents, ...events];
     } catch (e) {
       final cached = await engine.loadSnapshot('cached_transactions');
-      if (cached.isNotEmpty) {
-        return cached.map((json) => TransactionEvent.fromJson(json)).toList();
-      }
-      return [];
+      final List<TransactionEvent> events = cached.isNotEmpty
+          ? cached.map((json) => TransactionEvent.fromJson(json)).toList()
+          : [];
+      return [...pendingEvents, ...events];
     }
   }
 
@@ -969,12 +1105,17 @@ class ApiStoreRepository implements StoreRepository {
         if (updates.containsKey('partyName')) payload['partyName'] = updates['partyName'];
         if (updates.containsKey('notes')) payload['notes'] = updates['notes'];
 
-        final options = Options(headers: {'X-Idempotency-Key': idempotencyKey});
+        final options = Options(
+          sendTimeout: const Duration(seconds: 6),
+          receiveTimeout: const Duration(seconds: 1),
+          headers: {'X-Idempotency-Key': idempotencyKey},
+        );
         final response = await dio.patch('/transactions/$id', data: payload.isNotEmpty ? payload : updates, options: options);
         final map = _extractMap(response.data);
         return TransactionEvent.fromJson(map.isNotEmpty ? map : (response.data as Map<String, dynamic>));
       } on DioException catch (e) {
-        if (_isNetworkError(e)) {
+        if (_isNetworkOrServerDownError(e)) {
+          engine.updateReachability(false, 'Server unreachable');
           await engine.enqueueOperation(SyncOperation(
             opId: idempotencyKey,
             type: 'UPDATE_TRANSACTION',
@@ -991,24 +1132,106 @@ class ApiStoreRepository implements StoreRepository {
   }
 
   @override
-  Future<bool> deleteTransactionEvent(String id) {
+  Future<bool> deleteTransactionEvent(String id) async {
+    final engine = OfflineSyncEngine();
+    final queue = await engine.getQueue();
+    final pendingOpIdx = queue.indexWhere((o) => o.opId == id);
+
+    // Case A: Deleting an un-synced offline event before it reached the server
+    if (pendingOpIdx >= 0) {
+      final op = queue[pendingOpIdx];
+      await engine.discardOperation(id);
+
+      // Reverse optimistic stock change in cached_products
+      if (op.type == 'CREATE_TRANSACTION') {
+        final payload = op.payload;
+        final isSale = (payload['type'] as String? ?? 'SALE').toUpperCase() == 'SALE';
+        final List rawItems = payload['items'] as List? ?? [];
+        final cachedProducts = await engine.loadSnapshot('cached_products');
+
+        for (final itemMap in rawItems) {
+          if (itemMap is Map) {
+            final pId = itemMap['productId']?.toString() ?? itemMap['product_id']?.toString();
+            final qty = (itemMap['quantity'] as num? ?? 0.0).toDouble();
+            final pIdx = cachedProducts.indexWhere((p) => p['id'] == pId);
+            if (pIdx >= 0) {
+              final p = Product.fromJson(cachedProducts[pIdx]);
+              final revertedStock = isSale
+                  ? p.currentStock + qty
+                  : (p.currentStock - qty).clamp(0.0, double.infinity);
+              cachedProducts[pIdx] = p.copyWith(currentStock: revertedStock).toJson();
+            }
+          }
+        }
+        await engine.saveSnapshot('cached_products', cachedProducts);
+      } else if (op.type == 'ADJUST_STOCK') {
+        final payload = op.payload;
+        final pId = payload['productId']?.toString() ?? payload['product_id']?.toString();
+        final delta = (payload['delta'] as num? ?? 0.0).toDouble();
+        final cachedProducts = await engine.loadSnapshot('cached_products');
+        final pIdx = cachedProducts.indexWhere((p) => p['id'] == pId);
+        if (pIdx >= 0) {
+          final p = Product.fromJson(cachedProducts[pIdx]);
+          final revertedStock = (p.currentStock - delta).clamp(0.0, double.infinity);
+          cachedProducts[pIdx] = p.copyWith(currentStock: revertedStock).toJson();
+          await engine.saveSnapshot('cached_products', cachedProducts);
+        }
+      }
+
+      return true;
+    }
+
+    // Case B: Deleting a synced server event (or sending HTTP DELETE)
     final key = 'DELETE:/transactions/$id';
     return _deduplicatedMutation<bool>(key, (idempotencyKey) async {
-      final engine = OfflineSyncEngine();
       try {
-        final options = Options(headers: {'X-Idempotency-Key': idempotencyKey});
+        final options = Options(
+          sendTimeout: const Duration(seconds: 6),
+          receiveTimeout: const Duration(seconds: 1),
+          headers: {'X-Idempotency-Key': idempotencyKey},
+        );
         final response = await dio.delete('/transactions/$id', options: options);
         return response.statusCode == 200 || response.statusCode == 204;
       } on DioException catch (e) {
-        if (_isNetworkError(e)) {
+        if (_isNetworkOrServerDownError(e)) {
+          engine.updateReachability(false, 'Server unreachable');
           await engine.enqueueOperation(SyncOperation(
             opId: idempotencyKey,
             type: 'DELETE_TRANSACTION',
             endpoint: '/transactions/$id',
             method: 'DELETE',
-            payload: {},
+            payload: {'transactionId': id},
             createdAt: DateTime.now(),
           ));
+
+          // Remove event from cached_transactions
+          final cachedTransactions = await engine.loadSnapshot('cached_transactions');
+          final targetIdx = cachedTransactions.indexWhere((t) => t['id'] == id || t['billNumber'] == id);
+          if (targetIdx >= 0) {
+            final targetEvent = TransactionEvent.fromJson(cachedTransactions[targetIdx]);
+            cachedTransactions.removeAt(targetIdx);
+            await engine.saveSnapshot('cached_transactions', cachedTransactions);
+
+            // Revert stock impact in cached_products
+            final cachedProducts = await engine.loadSnapshot('cached_products');
+            for (final item in targetEvent.items) {
+              final pIdx = cachedProducts.indexWhere((p) => p['id'] == item.productId);
+              if (pIdx >= 0) {
+                final p = Product.fromJson(cachedProducts[pIdx]);
+                double revertedStock = p.currentStock;
+                if (targetEvent.type == LedgerType.sale) {
+                  revertedStock = p.currentStock + item.quantity;
+                } else if (targetEvent.type == LedgerType.purchase) {
+                  revertedStock = (p.currentStock - item.quantity).clamp(0.0, double.infinity);
+                } else if (targetEvent.type == LedgerType.adjustment) {
+                  revertedStock = (p.currentStock - item.quantity).clamp(0.0, double.infinity);
+                }
+                cachedProducts[pIdx] = p.copyWith(currentStock: revertedStock).toJson();
+              }
+            }
+            await engine.saveSnapshot('cached_products', cachedProducts);
+          }
+
           return true;
         }
         if (e.error is ApiException) throw e.error!;
@@ -1021,6 +1244,7 @@ class ApiStoreRepository implements StoreRepository {
   Future<LedgerEntry> adjustStock(String productId, double delta, String reason) {
     final payload = {
       'productId': productId,
+      'product_id': productId,
       'delta': delta,
       'reason': reason,
     };
@@ -1029,12 +1253,17 @@ class ApiStoreRepository implements StoreRepository {
     return _deduplicatedMutation<LedgerEntry>(key, (idempotencyKey) async {
       final engine = OfflineSyncEngine();
       try {
-        final options = Options(headers: {'X-Idempotency-Key': idempotencyKey});
+        final options = Options(
+          sendTimeout: const Duration(seconds: 6),
+          receiveTimeout: const Duration(seconds: 1),
+          headers: {'X-Idempotency-Key': idempotencyKey},
+        );
         final response = await dio.post('/stock/adjust', data: payload, options: options);
         final map = _extractMap(response.data);
         return LedgerEntry.fromJson(map.isNotEmpty ? map : (response.data as Map<String, dynamic>));
       } on DioException catch (e) {
-        if (_isNetworkError(e)) {
+        if (_isNetworkOrServerDownError(e)) {
+          engine.updateReachability(false, 'Server unreachable');
           await engine.enqueueOperation(SyncOperation(
             opId: idempotencyKey,
             type: 'ADJUST_STOCK',
@@ -1074,10 +1303,19 @@ class ApiStoreRepository implements StoreRepository {
   }
 
   @override
-  Future<List<LedgerEntry>> getLedger() async {
+  Future<List<LedgerEntry>> getLedger({bool forceRefresh = false}) async {
     final engine = OfflineSyncEngine();
+    if (!forceRefresh && !engine.isOnline) {
+      final cached = await engine.loadSnapshot('cached_ledger');
+      if (cached.isNotEmpty) {
+        return cached.map((json) => LedgerEntry.fromJson(json)).toList();
+      }
+      return [];
+    }
+
     try {
       final response = await dio.get('/stock/ledger');
+      engine.updateReachability(true, 'Online');
       final List list = _extractList(response.data);
       final entries = list.map((json) => LedgerEntry.fromJson(json as Map<String, dynamic>)).toList();
       await engine.saveSnapshot('cached_ledger', entries.map((e) => e.toJson()).toList());

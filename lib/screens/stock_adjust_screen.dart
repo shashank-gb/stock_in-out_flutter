@@ -201,6 +201,10 @@ class _StockAdjustScreenState extends ConsumerState<StockAdjustScreen> {
       await ref.read(eventsNotifierProvider.notifier).loadEvents();
       await ref.read(ledgerNotifierProvider.notifier).loadLedger();
 
+      ref.invalidate(productsNotifierProvider);
+      ref.invalidate(eventsNotifierProvider);
+      ref.invalidate(ledgerNotifierProvider);
+
       if (mounted) {
         navigator.pop(true);
         messenger.showSnackBar(

@@ -241,6 +241,16 @@ class LedgerEntry {
       };
 
   factory LedgerEntry.fromJson(Map<String, dynamic> json) {
+    final rawDate = json['timestamp'] ?? json['createdAt'] ?? json['created_at'] ?? json['date'];
+    DateTime d;
+    if (rawDate is String && rawDate.trim().isNotEmpty) {
+      d = DateTime.tryParse(rawDate.trim())?.toLocal() ?? DateTime.fromMillisecondsSinceEpoch(0);
+    } else if (rawDate is int) {
+      d = DateTime.fromMillisecondsSinceEpoch(rawDate).toLocal();
+    } else {
+      d = DateTime.fromMillisecondsSinceEpoch(0);
+    }
+
     return LedgerEntry(
       id: json['id'] as String? ?? 'l_${DateTime.now().millisecondsSinceEpoch}',
       transactionId: json['transaction_id'] as String? ?? json['transactionId'] as String?,
@@ -251,9 +261,7 @@ class LedgerEntry {
       unit: UnitType.fromString((json['unitType'] ?? json['unit_type'] ?? json['unit'])?.toString()),
       unitPrice: _parseDouble(json['unit_price'] ?? json['unitPrice']),
       amount: _parseDouble(json['amount']),
-      timestamp: json['timestamp'] != null
-          ? DateTime.tryParse(json['timestamp'] as String) ?? DateTime.now()
-          : DateTime.now(),
+      timestamp: d,
       note: json['note'] as String?,
     );
   }
@@ -342,9 +350,22 @@ class TransactionEvent {
 
   factory TransactionEvent.fromJson(Map<String, dynamic> json) {
     final rawItems = (json['items'] as List?) ?? [];
-    final d = json['date'] != null
-        ? DateTime.tryParse(json['date'] as String) ?? DateTime.now()
-        : DateTime.now();
+
+    final rawDate = json['date'] ??
+        json['createdAt'] ??
+        json['created_at'] ??
+        json['timestamp'] ??
+        json['transactionDate'] ??
+        json['transaction_date'];
+
+    DateTime d;
+    if (rawDate is String && rawDate.trim().isNotEmpty) {
+      d = DateTime.tryParse(rawDate.trim())?.toLocal() ?? DateTime.fromMillisecondsSinceEpoch(0);
+    } else if (rawDate is int) {
+      d = DateTime.fromMillisecondsSinceEpoch(rawDate).toLocal();
+    } else {
+      d = DateTime.fromMillisecondsSinceEpoch(0);
+    }
 
     final dateSeq = '${d.year}${d.month.toString().padLeft(2, "0")}${d.day.toString().padLeft(2, "0")}-1';
     final refNo = (json['referenceNo'] ?? json['reference_no'] ?? json['billNumber'] ?? json['bill_number'])?.toString();

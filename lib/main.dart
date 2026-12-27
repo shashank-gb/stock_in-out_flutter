@@ -42,6 +42,7 @@ class _MainShellState extends ConsumerState<MainShell> {
 
   @override
   Widget build(BuildContext context) {
+    ref.watch(syncRefreshProvider);
     final mediaQuery = MediaQuery.of(context);
     final isDesktop = mediaQuery.size.width >= 720;
 
@@ -56,6 +57,7 @@ class _MainShellState extends ConsumerState<MainShell> {
     if (isDesktop) {
       // Desktop / Tablet NavigationRail Layout
       return Scaffold(
+        resizeToAvoidBottomInset: false,
         body: Row(
           children: [
             NavigationRail(
@@ -86,11 +88,21 @@ class _MainShellState extends ConsumerState<MainShell> {
             ),
             const VerticalDivider(thickness: 1, width: 1, color: Color(0xFFE2E8F0)),
             Expanded(
-              child: Column(
-                children: [
-                  const SyncStatusBanner(),
-                  Expanded(child: screens[_currentIndex]),
-                ],
+              child: SafeArea(
+                top: true,
+                bottom: false,
+                child: Column(
+                  children: [
+                    const SyncStatusBanner(),
+                    Expanded(
+                      child: MediaQuery.removePadding(
+                        context: context,
+                        removeTop: true,
+                        child: screens[_currentIndex],
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ],
@@ -100,11 +112,22 @@ class _MainShellState extends ConsumerState<MainShell> {
 
     // Mobile NavigationBar Layout (< 720px)
     return Scaffold(
-      body: Column(
-        children: [
-          const SyncStatusBanner(),
-          Expanded(child: screens[_currentIndex]),
-        ],
+      resizeToAvoidBottomInset: false,
+      body: SafeArea(
+        top: true,
+        bottom: false,
+        child: Column(
+          children: [
+            const SyncStatusBanner(),
+            Expanded(
+              child: MediaQuery.removePadding(
+                context: context,
+                removeTop: true,
+                child: screens[_currentIndex],
+              ),
+            ),
+          ],
+        ),
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _currentIndex,

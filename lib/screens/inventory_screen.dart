@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/product.dart';
 import '../providers/store_providers.dart';
+import '../theme/app_theme.dart';
 import '../widgets/product_identity_card.dart';
 import 'add_product_screen.dart';
 import 'create_transaction_screen.dart';
@@ -16,7 +17,14 @@ class InventoryScreen extends ConsumerStatefulWidget {
 }
 
 class _InventoryScreenState extends ConsumerState<InventoryScreen> {
-  final TextEditingController _searchController = TextEditingController();
+  late TextEditingController _searchController;
+
+  @override
+  void initState() {
+    super.initState();
+    final initialQuery = ref.read(inventoryFilterProvider).searchQuery;
+    _searchController = TextEditingController(text: initialQuery);
+  }
 
   @override
   void dispose() {
@@ -56,6 +64,7 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
+      resizeToAvoidBottomInset: false,
       appBar: AppBar(
         title: const Text('Utensil Catalog & Stock Alerts', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
         actions: [
@@ -65,266 +74,286 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
           ),
         ],
       ),
-      body: Column(
-        children: [
-          // Top Inventory Snapshot Strip (3-Metric Summary Bar)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            child: Row(
-              children: [
-                _buildMicroKpiPill(
-                  title: 'Total SKUs',
-                  value: '${activeProducts.length}',
-                  icon: Icons.inventory_2_rounded,
-                  iconColor: const Color(0xFF0F172A),
-                  bgColor: Colors.white,
-                  borderColor: const Color(0xFFE2E8F0),
-                ),
-                const SizedBox(width: 8),
-                _buildMicroKpiPill(
-                  title: 'Low Stock',
-                  value: '$lowStockCount',
-                  icon: Icons.warning_amber_rounded,
-                  iconColor: const Color(0xFFD97706),
-                  bgColor: const Color(0xFFFFFBEB),
-                  borderColor: const Color(0xFFFDE68A),
-                  isSelected: filterState.showOnlyLowStock,
-                  onTap: () => filterNotifier.toggleLowStockFilter(),
-                ),
-                const SizedBox(width: 8),
-                _buildMicroKpiPill(
-                  title: 'Out of Stock',
-                  value: '$outOfStockCount',
-                  icon: Icons.error_outline_rounded,
-                  iconColor: const Color(0xFFE11D48),
-                  bgColor: const Color(0xFFFFF1F2),
-                  borderColor: const Color(0xFFFECDD3),
-                  isSelected: filterState.showOnlyLowStock && outOfStockCount > 0,
-                  onTap: () => filterNotifier.toggleLowStockFilter(),
-                ),
-              ],
+      body: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onTap: () => FocusScope.of(context).unfocus(),
+        child: Column(
+          children: [
+            // Top Inventory Snapshot Strip (3-Metric Summary Bar)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: Row(
+                children: [
+                  _buildMicroKpiPill(
+                    title: 'Total SKUs',
+                    value: '${activeProducts.length}',
+                    icon: Icons.inventory_2_rounded,
+                    iconColor: const Color(0xFF0F172A),
+                    bgColor: Colors.white,
+                    borderColor: const Color(0xFFE2E8F0),
+                  ),
+                  const SizedBox(width: 8),
+                  _buildMicroKpiPill(
+                    title: 'Low Stock',
+                    value: '$lowStockCount',
+                    icon: Icons.warning_amber_rounded,
+                    iconColor: const Color(0xFFD97706),
+                    bgColor: const Color(0xFFFFFBEB),
+                    borderColor: const Color(0xFFFDE68A),
+                    isSelected: filterState.showOnlyLowStock,
+                    onTap: () => filterNotifier.toggleLowStockFilter(),
+                  ),
+                  const SizedBox(width: 8),
+                  _buildMicroKpiPill(
+                    title: 'Out of Stock',
+                    value: '$outOfStockCount',
+                    icon: Icons.error_outline_rounded,
+                    iconColor: const Color(0xFFE11D48),
+                    bgColor: const Color(0xFFFFF1F2),
+                    borderColor: const Color(0xFFFECDD3),
+                    isSelected: filterState.showOnlyLowStock && outOfStockCount > 0,
+                    onTap: () => filterNotifier.toggleLowStockFilter(),
+                  ),
+                ],
+              ),
             ),
-          ),
 
-          // Search & Filter Controls Header
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Rounded Search Field (28px radius)
-                TextField(
-                  controller: _searchController,
-                  onChanged: (q) => filterNotifier.setSearchQuery(q),
-                  decoration: InputDecoration(
-                    hintText: 'Search by utensil name, brand, size or SKU...',
-                    prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                    suffixIcon: filterState.searchQuery.isNotEmpty
-                        ? IconButton(
-                            icon: const Icon(Icons.clear_rounded, size: 18),
-                            onPressed: () {
-                              _searchController.clear();
-                              filterNotifier.setSearchQuery('');
-                            },
-                          )
-                        : null,
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(28)),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(28),
-                      borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+            // Search & Filter Controls Header
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // Rounded Search Field (28px radius)
+                  TextField(
+                    controller: _searchController,
+                    onChanged: (q) => filterNotifier.setSearchQuery(q),
+                    decoration: InputDecoration(
+                      hintText: 'Search by utensil name, brand, size or SKU...',
+                      prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                      suffixIcon: _searchController.text.isNotEmpty
+                          ? IconButton(
+                              icon: const Icon(Icons.clear_rounded, size: 18),
+                              onPressed: () {
+                                _searchController.clear();
+                                filterNotifier.setSearchQuery('');
+                                FocusScope.of(context).unfocus();
+                              },
+                            )
+                          : null,
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(28)),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(28),
+                        borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                      ),
+                      isDense: true,
+                      filled: true,
+                      fillColor: Colors.white,
                     ),
-                    isDense: true,
-                    filled: true,
-                    fillColor: Colors.white,
                   ),
-                ),
-                const SizedBox(height: 8),
+                  const SizedBox(height: 8),
 
-                // Material Filter Chips Bar with Item Counts
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      ...materialsList.map((mat) {
-                        final isSel = filterState.selectedMaterial == mat;
-                        final count = mat == 'All'
-                            ? activeProducts.length
-                            : activeProducts.where((p) => p.material == mat).length;
+                  // Material Filter Chips Bar with Item Counts
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        ...materialsList.map((mat) {
+                          final isSel = filterState.selectedMaterial == mat;
+                          final count = mat == 'All'
+                              ? activeProducts.length
+                              : activeProducts.where((p) => p.material == mat).length;
 
-                        return Padding(
-                          padding: const EdgeInsets.only(right: 6),
-                          child: ChoiceChip(
-                            label: Text('$mat ($count)'),
-                            selected: isSel,
-                            onSelected: (_) => filterNotifier.setSelectedMaterial(mat),
-                            selectedColor: const Color(0xFFCCFBF1),
-                            labelStyle: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
-                              color: isSel ? const Color(0xFF0F766E) : const Color(0xFF475569),
+                          return Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: ChoiceChip(
+                              label: Text('$mat ($count)'),
+                              selected: isSel,
+                              onSelected: (_) => filterNotifier.setSelectedMaterial(mat),
+                              selectedColor: const Color(0xFFCCFBF1),
+                              labelStyle: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                                color: isSel ? const Color(0xFF0F766E) : const Color(0xFF475569),
+                              ),
                             ),
+                          );
+                        }),
+                        const SizedBox(width: 8),
+                        // Secondary Status Toggle Pill (Show Inactive)
+                        FilterChip(
+                          label: Text('Inactive ($inactiveCount)'),
+                          selected: filterState.showInactive,
+                          onSelected: (_) => filterNotifier.toggleInactiveFilter(),
+                          selectedColor: const Color(0xFFFEF3C7),
+                          checkmarkColor: const Color(0xFFB45309),
+                          labelStyle: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                            color: filterState.showInactive ? const Color(0xFFB45309) : const Color(0xFF475569),
                           ),
-                        );
-                      }),
-                      const SizedBox(width: 8),
-                      // Secondary Status Toggle Pill (Show Inactive)
-                      FilterChip(
-                        label: Text('Inactive ($inactiveCount)'),
-                        selected: filterState.showInactive,
-                        onSelected: (_) => filterNotifier.toggleInactiveFilter(),
-                        selectedColor: const Color(0xFFFEF3C7),
-                        checkmarkColor: const Color(0xFFB45309),
-                        labelStyle: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
-                          color: filterState.showInactive ? const Color(0xFFB45309) : const Color(0xFF475569),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
 
-          // Catalog Products List using ProductIdentityCard
-          Expanded(
-            child: productsAsync.when(
-              data: (products) {
-                final filtered = products.where((p) {
-                  if (filterState.showInactive) {
-                    if (p.isActive) return false;
-                  } else {
-                    if (!p.isActive) return false;
-                  }
+            // Catalog Products List using ProductIdentityCard
+            Expanded(
+              child: productsAsync.when(
+                data: (products) {
+                  final filtered = products.where((p) {
+                    if (filterState.showInactive) {
+                      if (p.isActive) return false;
+                    } else {
+                      if (!p.isActive) return false;
+                    }
 
-                  if (filterState.showOnlyLowStock && !p.isLowStock) return false;
+                    if (filterState.showOnlyLowStock && !p.isLowStock) return false;
 
-                  if (filterState.selectedMaterial != 'All' && p.material != filterState.selectedMaterial) {
-                    return false;
-                  }
+                    if (filterState.selectedMaterial != 'All' && p.material != filterState.selectedMaterial) {
+                      return false;
+                    }
 
-                  if (filterState.searchQuery.isNotEmpty) {
-                    final q = filterState.searchQuery.toLowerCase();
-                    return p.name.toLowerCase().contains(q) ||
-                        p.sku.toLowerCase().contains(q) ||
-                        p.brand.toLowerCase().contains(q) ||
-                        p.size.toLowerCase().contains(q);
-                  }
+                    if (filterState.searchQuery.isNotEmpty) {
+                      final q = filterState.searchQuery.toLowerCase();
+                      return p.name.toLowerCase().contains(q) ||
+                          p.sku.toLowerCase().contains(q) ||
+                          p.brand.toLowerCase().contains(q) ||
+                          p.size.toLowerCase().contains(q);
+                    }
 
-                  return true;
-                }).toList();
+                    return true;
+                  }).toList();
 
-                if (filtered.isEmpty) {
-                  return const Center(
-                    child: Text('No utensil items match the selected filter.', style: TextStyle(color: Colors.grey)),
-                  );
-                }
-
-                return ListView.builder(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                  itemCount: filtered.length,
-                  itemBuilder: (context, idx) {
-                    final p = filtered[idx];
-
-                    return ProductIdentityCard(
-                      product: p,
-                      onTap: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(builder: (_) => ProductDetailScreen(product: p)),
-                      ),
-                      trailing: PopupMenuButton<String>(
-                        icon: const Icon(Icons.more_vert, color: Colors.grey),
-                        onSelected: (val) {
-                          if (val == 'sale') {
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(builder: (_) => CreateTransactionScreen(initialIsSale: true, initialProduct: p)),
-                            );
-                          } else if (val == 'purchase') {
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(builder: (_) => CreateTransactionScreen(initialIsSale: false, initialProduct: p)),
-                            );
-                          } else if (val == 'adjust') {
-                            _openStockAdjustScreen(p);
-                          } else if (val == 'edit') {
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(builder: (_) => ProductDetailScreen(product: p)),
-                            );
-                          } else if (val == 'toggle_active') {
-                            ref.read(productsNotifierProvider.notifier).updateProduct(p.id, {
-                              'is_active': !p.isActive,
-                            });
-                          }
-                        },
-                        itemBuilder: (context) => [
-                          const PopupMenuItem(
-                            value: 'sale',
-                            child: Row(
-                              children: [
-                                Icon(Icons.arrow_upward_rounded, size: 18, color: Color(0xFF059669)),
-                                SizedBox(width: 8),
-                                Text('New Sale'),
-                              ],
-                            ),
-                          ),
-                          const PopupMenuItem(
-                            value: 'purchase',
-                            child: Row(
-                              children: [
-                                Icon(Icons.arrow_downward_rounded, size: 18, color: Color(0xFF2563EB)),
-                                SizedBox(width: 8),
-                                Text('New Purchase'),
-                              ],
-                            ),
-                          ),
-                          const PopupMenuItem(
-                            value: 'adjust',
-                            child: Row(
-                              children: [
-                                Icon(Icons.tune, size: 18, color: Color(0xFF0F766E)),
-                                SizedBox(width: 8),
-                                Text('Adjust Stock'),
-                              ],
-                            ),
-                          ),
-                          const PopupMenuItem(
-                            value: 'edit',
-                            child: Row(
-                              children: [
-                                Icon(Icons.edit_note, size: 18),
-                                SizedBox(width: 8),
-                                Text('Edit Details'),
-                              ],
-                            ),
-                          ),
-                          PopupMenuItem(
-                            value: 'toggle_active',
-                            child: Row(
-                              children: [
-                                Icon(
-                                  p.isActive ? Icons.visibility_off : Icons.visibility,
-                                  size: 18,
-                                  color: p.isActive ? Colors.red : Colors.green,
-                                ),
-                                const SizedBox(width: 8),
-                                Text(p.isActive ? 'Mark Inactive' : 'Restore Active'),
-                              ],
-                            ),
-                          ),
-                        ],
+                  if (filtered.isEmpty) {
+                    return SingleChildScrollView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: const EdgeInsets.all(32),
+                      child: const Center(
+                        child: Text('No utensil items match the selected filter.', style: TextStyle(color: Colors.grey)),
                       ),
                     );
-                  },
-                );
-              },
-              loading: () => const Center(child: CircularProgressIndicator()),
-              error: (err, _) => Center(child: Text('Error: $err')),
+                  }
+
+                  return ListView.builder(
+                    padding: const EdgeInsets.only(left: 16, right: 16, top: 8, bottom: 80),
+                    itemCount: filtered.length,
+                    itemBuilder: (context, idx) {
+                      final p = filtered[idx];
+                      final bool isOutOfStock = p.currentStock <= 0;
+
+                      return ProductIdentityCard(
+                        product: p,
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (_) => ProductDetailScreen(product: p)),
+                        ),
+                        trailing: PopupMenuButton<String>(
+                          icon: const Icon(Icons.more_vert, color: Colors.grey),
+                          onSelected: (val) {
+                            if (val == 'sale') {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(builder: (_) => CreateTransactionScreen(initialIsSale: true, initialProduct: p)),
+                              );
+                            } else if (val == 'purchase') {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(builder: (_) => CreateTransactionScreen(initialIsSale: false, initialProduct: p)),
+                              );
+                            } else if (val == 'adjust') {
+                              _openStockAdjustScreen(p);
+                            } else if (val == 'edit') {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(builder: (_) => ProductDetailScreen(product: p)),
+                              );
+                            } else if (val == 'toggle_active') {
+                              ref.read(productsNotifierProvider.notifier).updateProduct(p.id, {
+                                'is_active': !p.isActive,
+                              });
+                            }
+                          },
+                          itemBuilder: (context) => [
+                            PopupMenuItem(
+                              value: 'sale',
+                              enabled: !isOutOfStock,
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.arrow_upward_rounded,
+                                    size: 18,
+                                    color: isOutOfStock ? AppColors.inkMuted : const Color(0xFF059669),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    'New Sale',
+                                    style: TextStyle(
+                                      color: isOutOfStock ? AppColors.inkMuted : AppColors.inkPrimary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const PopupMenuItem(
+                              value: 'purchase',
+                              child: Row(
+                                children: [
+                                  Icon(Icons.arrow_downward_rounded, size: 18, color: Color(0xFF2563EB)),
+                                  SizedBox(width: 8),
+                                  Text('New Purchase'),
+                                ],
+                              ),
+                            ),
+                            const PopupMenuItem(
+                              value: 'adjust',
+                              child: Row(
+                                children: [
+                                  Icon(Icons.tune, size: 18, color: Color(0xFF0F766E)),
+                                  SizedBox(width: 8),
+                                  Text('Adjust Stock'),
+                                ],
+                              ),
+                            ),
+                            const PopupMenuItem(
+                              value: 'edit',
+                              child: Row(
+                                children: [
+                                  Icon(Icons.edit_note, size: 18),
+                                  SizedBox(width: 8),
+                                  Text('Edit Details'),
+                                ],
+                              ),
+                            ),
+                            PopupMenuItem(
+                              value: 'toggle_active',
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    p.isActive ? Icons.visibility_off : Icons.visibility,
+                                    size: 18,
+                                    color: p.isActive ? Colors.red : Colors.green,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(p.isActive ? 'Mark Inactive' : 'Restore Active'),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  );
+                },
+                loading: () => const Center(child: CircularProgressIndicator()),
+                error: (err, _) => Center(child: Text('Error: $err')),
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _openAddProductScreen,

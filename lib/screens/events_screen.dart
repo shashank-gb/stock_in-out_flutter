@@ -4,7 +4,9 @@ import 'package:intl/intl.dart';
 import '../models/product.dart';
 import '../providers/settings_provider.dart';
 import '../providers/store_providers.dart';
+import '../services/offline_sync_service.dart';
 import '../services/pdf_receipt_service.dart';
+import '../theme/app_theme.dart';
 import 'event_detail_screen.dart';
 import 'settings_screen.dart';
 
@@ -66,6 +68,10 @@ class _EventsScreenState extends ConsumerState<EventsScreen> {
                         await ref.read(eventsNotifierProvider.notifier).deleteEvent(event.id);
                         await ref.read(productsNotifierProvider.notifier).loadProducts();
                         await ref.read(ledgerNotifierProvider.notifier).loadLedger();
+
+                        ref.invalidate(eventsNotifierProvider);
+                        ref.invalidate(productsNotifierProvider);
+                        ref.invalidate(ledgerNotifierProvider);
                         nav.pop();
                         messenger.showSnackBar(
                           SnackBar(
@@ -114,7 +120,23 @@ class _EventsScreenState extends ConsumerState<EventsScreen> {
   }
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && OfflineSyncEngine().isOnline && isDataStale(ref)) {
+        ref.read(eventsNotifierProvider.notifier).loadEvents();
+      }
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
+    ref.listen(syncRefreshProvider, (_, __) {
+      if (mounted && OfflineSyncEngine().isOnline) {
+        ref.read(eventsNotifierProvider.notifier).loadEvents();
+      }
+    });
+
     final eventsAsync = ref.watch(eventsNotifierProvider);
     final settings = ref.watch(settingsProvider);
     final currencyFormatter = NumberFormat.currency(symbol: '₹', locale: 'en_IN', decimalDigits: 0);
@@ -310,10 +332,19 @@ class _EventsScreenState extends ConsumerState<EventsScreen> {
 
                 final groupKeys = groupedEvents.keys.toList();
 
-                return ListView.builder(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                  itemCount: groupKeys.length,
-                  itemBuilder: (context, groupIdx) {
+                return RefreshIndicator(
+                  color: AppColors.purchaseBlue,
+                  onRefresh: () async {
+                    OfflineSyncEngine().updateReachability(true, 'Manual Refresh');
+                    try {
+                      await ref.read(eventsNotifierProvider.notifier).loadEvents(forceRefresh: true);
+                    } catch (_) {}
+                  },
+                  child: ListView.builder(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    itemCount: groupKeys.length,
+                    itemBuilder: (context, groupIdx) {
                     final dayTitle = groupKeys[groupIdx];
                     final dayEvents = groupedEvents[dayTitle]!;
                     final dayVolume = dayEvents
@@ -554,14 +585,15 @@ class _EventsScreenState extends ConsumerState<EventsScreen> {
                       ],
                     );
                   },
-                );
-              },
-              loading: () => const Center(child: CircularProgressIndicator()),
-              error: (err, _) => Center(child: Text('Error: $err')),
-            ),
+                ),
+              );
+            },
+            loading: () => const Center(child: CircularProgressIndicator()),
+            error: (err, _) => Center(child: Text('Error: $err')),
           ),
-        ],
-      ),
+        ),
+      ],
+    ),
     );
   }
 }

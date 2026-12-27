@@ -50,15 +50,28 @@ class _CreateTransactionScreenState extends ConsumerState<CreateTransactionScree
     super.initState();
     _isSale = widget.initialIsSale;
     if (widget.initialProduct != null) {
-      final item = CartItem(
-        product: widget.initialProduct!,
-        quantity: 0.0,
-        customUnitPrice: _isSale ? widget.initialProduct!.sellingPrice : widget.initialProduct!.costPrice,
-      );
-      _cart.add(item);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _openQuantitySheet(item);
-      });
+      if (_isSale && widget.initialProduct!.currentStock <= 0) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text('${widget.initialProduct!.name} is out of stock'),
+                backgroundColor: const Color(0xFFDC2626),
+              ),
+            );
+          }
+        });
+      } else {
+        final item = CartItem(
+          product: widget.initialProduct!,
+          quantity: 0.0,
+          customUnitPrice: _isSale ? widget.initialProduct!.sellingPrice : widget.initialProduct!.costPrice,
+        );
+        _cart.add(item);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _openQuantitySheet(item);
+        });
+      }
     }
   }
 
@@ -212,6 +225,10 @@ class _CreateTransactionScreenState extends ConsumerState<CreateTransactionScree
       await ref.read(productsNotifierProvider.notifier).executeTransaction(request);
       await ref.read(eventsNotifierProvider.notifier).loadEvents();
       await ref.read(ledgerNotifierProvider.notifier).loadLedger();
+
+      ref.invalidate(eventsNotifierProvider);
+      ref.invalidate(productsNotifierProvider);
+      ref.invalidate(ledgerNotifierProvider);
 
       if (mounted) {
         navigator.pop(true);

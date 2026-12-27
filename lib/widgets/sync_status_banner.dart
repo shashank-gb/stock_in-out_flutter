@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import '../models/product.dart';
 import '../providers/store_providers.dart';
 import '../repositories/store_repository.dart';
 import '../services/offline_sync_service.dart';
@@ -23,7 +24,11 @@ class _SyncStatusBannerState extends ConsumerState<SyncStatusBanner> {
   void initState() {
     super.initState();
     _refreshStatus();
-    OfflineSyncEngine().onSyncCompleted = () {
+    final engine = OfflineSyncEngine();
+    engine.onSyncCompleted = () {
+      if (mounted) _refreshStatus();
+    };
+    engine.onReachabilityChanged = () {
       if (mounted) _refreshStatus();
     };
   }
@@ -48,6 +53,150 @@ class _SyncStatusBannerState extends ConsumerState<SyncStatusBanner> {
       return repo.dio;
     }
     return Dio();
+  }
+
+  Widget _buildQueueCard(SyncOperation op, VoidCallback onDiscard) {
+    final isFailed = op.status == 'failed';
+    final isSyncing = op.status == 'syncing';
+    final payload = op.payload;
+    final currencyFormatter = NumberFormat.currency(symbol: '₹', locale: 'en_IN', decimalDigits: 0);
+
+    IconData icon;
+    Color iconBg;
+    Color iconFg;
+    String title;
+    String subtitle;
+    String? rightBadgeText;
+    Color? rightBadgeColor;
+
+    if (op.type == 'CREATE_TRANSACTION') {
+      final typeStr = (payload['type'] as String? ?? 'SALE').toUpperCase();
+      final isSale = typeStr == 'SALE';
+      final party = payload['partyName'] as String? ?? payload['party_name'] as String? ?? (isSale ? 'Walk-in Customer' : 'Supplier Purchase');
+      final List rawItems = payload['items'] as List? ?? [];
+      double total = 0.0;
+      final List<String> itemSummaries = [];
+
+      for (final item in rawItems) {
+        if (item is Map) {
+          final pName = item['productName'] as String? ?? item['product_name'] as String? ?? 'Utensil Item';
+          final qty = (item['quantity'] as num? ?? 0.0).toDouble();
+          final price = (item['unitPrice'] as num? ?? item['unit_price'] as num? ?? 0.0).toDouble();
+          final unitStr = item['unit']?.toString() ?? 'Pcs';
+          total += (qty * price);
+          itemSummaries.add('$pName × ${formatQty(qty)} $unitStr');
+        }
+      }
+
+      icon = isSale ? Icons.north_east_rounded : Icons.south_west_rounded;
+      iconBg = isSale ? const Color(0xFFECFDF5) : const Color(0xFFEFF6FF);
+      iconFg = isSale ? const Color(0xFF059669) : const Color(0xFF2563EB);
+      title = isSale ? 'Sale Bill ($party)' : 'Purchase Inward ($party)';
+      subtitle = itemSummaries.isNotEmpty ? itemSummaries.take(2).join(', ') : 'Transaction';
+      rightBadgeText = currencyFormatter.format(total);
+      rightBadgeColor = isSale ? const Color(0xFF059669) : const Color(0xFF0F172A);
+    } else if (op.type == 'ADJUST_STOCK') {
+      final delta = (payload['delta'] as num? ?? 0.0).toDouble();
+      final reason = payload['reason'] as String? ?? 'Adjustment';
+      icon = Icons.tune_rounded;
+      iconBg = const Color(0xFFFFFBEB);
+      iconFg = const Color(0xFFD97706);
+      title = 'Stock Adjustment';
+      subtitle = 'Reason: $reason';
+      rightBadgeText = '${delta >= 0 ? "+" : ""}${formatQty(delta)}';
+      rightBadgeColor = delta >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626);
+    } else if (op.type == 'CREATE_PRODUCT' || op.type == 'UPDATE_PRODUCT') {
+      final isCreate = op.type == 'CREATE_PRODUCT';
+      final name = payload['name'] as String? ?? 'Product';
+      final material = payload['material'] as String? ?? '';
+      final brand = payload['brand'] as String? ?? '';
+      final price = (payload['sellingPrice'] as num? ?? payload['selling_price'] as num? ?? 0.0).toDouble();
+
+      icon = isCreate ? Icons.add_box_rounded : Icons.edit_note_rounded;
+      iconBg = const Color(0xFFEFF6FF);
+      iconFg = const Color(0xFF2563EB);
+      title = isCreate ? 'New Catalog Item ($name)' : 'Product Update ($name)';
+      subtitle = '$brand • $material';
+      rightBadgeText = currencyFormatter.format(price);
+      rightBadgeColor = const Color(0xFF0F172A);
+    } else if (op.type == 'DELETE_TRANSACTION') {
+      icon = Icons.delete_outline_rounded;
+      iconBg = const Color(0xFFFFF1F2);
+      iconFg = const Color(0xFFDC2626);
+      title = 'Delete Transaction';
+      subtitle = 'ID / Ref: ${op.endpoint.split("/").last}';
+      rightBadgeText = 'Delete';
+      rightBadgeColor = const Color(0xFFDC2626);
+    } else {
+      icon = Icons.sync_rounded;
+      iconBg = const Color(0xFFF1F5F9);
+      iconFg = const Color(0xFF475569);
+      title = op.type;
+      subtitle = op.endpoint;
+    }
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: isFailed ? const Color(0xFFFFF1F2) : (isSyncing ? const Color(0xFFEFF6FF) : Colors.white),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: isFailed ? const Color(0xFFFECDD3) : (isSyncing ? const Color(0xFFBFDBFE) : const Color(0xFFE2E8F0)),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(color: iconBg, shape: BoxShape.circle),
+                child: Icon(icon, size: 18, color: iconFg),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)), maxLines: 1, overflow: TextOverflow.ellipsis),
+                    Text(subtitle, style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)), maxLines: 1, overflow: TextOverflow.ellipsis),
+                  ],
+                ),
+              ),
+              if (rightBadgeText != null) ...[
+                const SizedBox(width: 8),
+                Text(
+                  rightBadgeText,
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w900, color: rightBadgeColor),
+                ),
+              ],
+              IconButton(
+                icon: const Icon(Icons.delete_outline, size: 18, color: Color(0xFFDC2626)),
+                onPressed: onDiscard,
+              ),
+            ],
+          ),
+          if (isFailed && op.errorMessage != null) ...[
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFF1F2),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Text(
+                'Sync Error: ${op.errorMessage}',
+                style: const TextStyle(fontSize: 11, color: Color(0xFFDC2626), fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
   }
 
   void _showQueueSheet() {
@@ -146,68 +295,13 @@ class _SyncStatusBannerState extends ConsumerState<SyncStatusBanner> {
                           itemCount: _queue.length,
                           itemBuilder: (context, idx) {
                             final op = _queue[idx];
-                            final isFailed = op.status == 'failed';
-                            final isSyncing = op.status == 'syncing';
-
-                            return Container(
-                              margin: const EdgeInsets.only(bottom: 10),
-                              padding: const EdgeInsets.all(12),
-                              decoration: BoxDecoration(
-                                color: isFailed
-                                    ? const Color(0xFFFFF1F2)
-                                    : (isSyncing ? const Color(0xFFEFF6FF) : Colors.white),
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(
-                                  color: isFailed
-                                      ? const Color(0xFFFECDD3)
-                                      : (isSyncing ? const Color(0xFFBFDBFE) : Colors.grey.shade300),
-                                ),
-                              ),
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    isFailed
-                                        ? Icons.error_outline
-                                        : (isSyncing ? Icons.sync : Icons.schedule),
-                                    color: isFailed
-                                        ? const Color(0xFFDC2626)
-                                        : (isSyncing ? const Color(0xFF1D4ED8) : Colors.grey),
-                                    size: 20,
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          '${op.type} (${op.method})',
-                                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
-                                        ),
-                                        Text(
-                                          DateFormat('dd MMM hh:mm a').format(op.createdAt),
-                                          style: const TextStyle(fontSize: 11, color: Colors.grey),
-                                        ),
-                                        if (isFailed && op.errorMessage != null)
-                                          Padding(
-                                            padding: const EdgeInsets.only(top: 4),
-                                            child: Text(
-                                              'Error: ${op.errorMessage}',
-                                              style: const TextStyle(fontSize: 11, color: Color(0xFFDC2626), fontWeight: FontWeight.bold),
-                                            ),
-                                          ),
-                                      ],
-                                    ),
-                                  ),
-                                  IconButton(
-                                    icon: const Icon(Icons.delete_outline, size: 18, color: Colors.red),
-                                    onPressed: () async {
-                                      await OfflineSyncEngine().discardOperation(op.opId);
-                                      await _refreshStatus();
-                                      setSheetState(() {});
-                                    },
-                                  ),
-                                ],
-                              ),
+                            return _buildQueueCard(
+                              op,
+                              () async {
+                                await OfflineSyncEngine().discardOperation(op.opId);
+                                await _refreshStatus();
+                                setSheetState(() {});
+                              },
                             );
                           },
                         ),
@@ -222,69 +316,89 @@ class _SyncStatusBannerState extends ConsumerState<SyncStatusBanner> {
 
   @override
   Widget build(BuildContext context) {
-    if (_isOnline && _queue.isEmpty) {
-      return const SizedBox.shrink(); // Clean hidden UI when online & fully synced
-    }
-
     final pendingCount = _queue.where((o) => o.status == 'pending' || o.status == 'syncing').length;
     final failedCount = _queue.where((o) => o.status == 'failed').length;
 
-    Color bgColor = AppColors.warningAmberSoft;
-    Color fgColor = AppColors.warningAmber;
-    IconData icon = Icons.cloud_off;
-    String title = 'Offline Mode • $pendingCount pending';
+    if (_isOnline && pendingCount == 0 && failedCount == 0) {
+      return const SizedBox.shrink(); // Collapsed when online & synced
+    }
 
-    if (_isOnline) {
+    Color bgColor;
+    Color fgColor;
+    IconData icon;
+    String title;
+
+    if (!_isOnline) {
+      if (pendingCount > 0) {
+        bgColor = AppColors.warningAmberSoft;
+        fgColor = AppColors.warningAmber;
+        icon = Icons.cloud_off_rounded;
+        title = 'Offline • $pendingCount event(s) saved locally';
+      } else {
+        bgColor = const Color(0xFFF1F5F9);
+        fgColor = AppColors.inkSecondary;
+        icon = Icons.wifi_off_rounded;
+        title = 'Offline mode — changes will be saved locally';
+      }
+    } else {
       if (failedCount > 0) {
         bgColor = AppColors.dangerRoseSoft;
         fgColor = AppColors.dangerRose;
         icon = Icons.warning_amber_rounded;
         title = '$failedCount item(s) need attention';
-      } else if (_isSyncing) {
-        bgColor = AppColors.purchaseBlueSoft;
-        fgColor = AppColors.purchaseBlue;
-        icon = Icons.sync;
-        title = 'Syncing $pendingCount item(s)...';
       } else {
         bgColor = AppColors.purchaseBlueSoft;
         fgColor = AppColors.purchaseBlue;
-        icon = Icons.cloud_upload_outlined;
-        title = '$pendingCount item(s) pending sync';
+        icon = _isSyncing ? Icons.sync_rounded : Icons.cloud_upload_outlined;
+        title = _isSyncing ? 'Syncing $pendingCount event(s)...' : '$pendingCount event(s) ready to sync';
       }
     }
 
-    return InkWell(
-      onTap: _showQueueSheet,
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        color: bgColor,
-        child: Row(
-          children: [
-            Icon(icon, size: 18, color: fgColor),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                title,
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: fgColor),
-              ),
-            ),
-            if (_isOnline && !_isSyncing)
-              TextButton(
-                onPressed: () async {
-                  await OfflineSyncEngine().syncPendingOperations(_getDio());
-                  await _refreshStatus();
-                },
-                style: TextButton.styleFrom(
-                  foregroundColor: fgColor,
-                  visualDensity: VisualDensity.compact,
-                  padding: EdgeInsets.zero,
+    return Material(
+      color: bgColor,
+      child: InkWell(
+        onTap: _showQueueSheet,
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          decoration: const BoxDecoration(
+            border: Border(bottom: BorderSide(color: AppColors.border, width: 1.0)),
+          ),
+          child: Row(
+            children: [
+              if (_isSyncing)
+                SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(color: fgColor, strokeWidth: 2),
+                )
+              else
+                Icon(icon, size: 16, color: fgColor),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  title,
+                  style: AppTextStyles.badgeLabel.copyWith(color: fgColor, fontSize: 12),
                 ),
-                child: const Text('Sync Now', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
               ),
-            const SizedBox(width: 4),
-            Icon(Icons.chevron_right, size: 18, color: fgColor),
-          ],
+              if (!_isSyncing && pendingCount > 0)
+                TextButton(
+                  onPressed: () async {
+                    await OfflineSyncEngine().syncPendingOperations(_getDio());
+                    await _refreshStatus();
+                  },
+                  style: TextButton.styleFrom(
+                    foregroundColor: fgColor,
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    minimumSize: const Size(0, 32),
+                  ),
+                  child: const Text('Sync Now', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                ),
+              const SizedBox(width: 4),
+              Icon(Icons.chevron_right, size: 18, color: fgColor),
+            ],
+          ),
         ),
       ),
     );

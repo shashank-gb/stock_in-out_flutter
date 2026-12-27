@@ -112,7 +112,7 @@ class PdfReceiptService {
                             children: [
                               pw.Text('ESTIMATE NO: ${event.billNumber}', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold, color: PdfColor.fromHex('0F172A'))),
                               pw.SizedBox(height: 2),
-                              pw.Text('DATE: ${DateFormat('dd MMM yyyy • hh:mm a').format(event.date)}', style: pw.TextStyle(fontSize: 9, color: PdfColor.fromHex('64748B'))),
+                              pw.Text('DATE: ${DateFormat('dd MMM yyyy hh:mm:ss a').format(event.date)}', style: pw.TextStyle(fontSize: 9, color: PdfColor.fromHex('64748B'))),
                             ],
                           ),
                         ],
@@ -237,7 +237,7 @@ class PdfReceiptService {
                       pw.SizedBox(height: 16),
                     ],
 
-                    pw.Spacer(),
+                    pw.SizedBox(height: 20),
 
                     // Footer Disclaimer
                     pw.Divider(thickness: 0.5, color: PdfColor.fromHex('CBD5E1')),

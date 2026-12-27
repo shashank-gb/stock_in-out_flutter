@@ -1,12 +1,16 @@
+import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../models/product.dart';
 import '../repositories/store_repository.dart';
+import '../services/offline_sync_service.dart';
 
 /// CODE-ONLY CONFIGURATION FLAGS:
 /// Flip these boolean flags in code during testing/development.
 final useMockDataProvider = StateProvider<bool>((ref) => false);
 final emptyMockDataProvider = StateProvider<bool>((ref) => false);
-final apiBaseUrlProvider = StateProvider<String>((ref) => 'http://stock-in-out-okgz.onrender.com/api/v1');
+final apiBaseUrlProvider = StateProvider<String>((ref) => 'https://stock-in-out-okgz.onrender.com/api/v1');
+// final apiBaseUrlProvider = StateProvider<String>((ref) => 'http://192.168.1.34:8080/api/v1');
 
 final repositoryProvider = Provider<StoreRepository>((ref) {
   final useMock = ref.watch(useMockDataProvider);
@@ -73,13 +77,19 @@ class ProductsNotifier extends StateNotifier<AsyncValue<List<Product>>> {
     loadProducts();
   }
 
-  Future<void> loadProducts() async {
-    state = const AsyncValue.loading();
+  Future<void> loadProducts({bool forceRefresh = false}) async {
+    if (state is! AsyncData) {
+      state = const AsyncValue.loading();
+    }
     try {
-      final list = await _repo.getProducts();
+      final list = await _repo.getProducts(forceRefresh: forceRefresh);
       state = AsyncValue.data(list);
     } catch (e, st) {
-      state = AsyncValue.error(e, st);
+      if (state is AsyncData && (state.value?.isNotEmpty ?? false)) {
+        // Keep existing cached data on background error
+      } else {
+        state = AsyncValue.error(e, st);
+      }
     }
   }
 
@@ -117,13 +127,19 @@ class EventsNotifier extends StateNotifier<AsyncValue<List<TransactionEvent>>> {
     loadEvents();
   }
 
-  Future<void> loadEvents() async {
-    state = const AsyncValue.loading();
+  Future<void> loadEvents({bool forceRefresh = false}) async {
+    if (state is! AsyncData) {
+      state = const AsyncValue.loading();
+    }
     try {
-      final list = await _repo.getTransactionEvents();
+      final list = await _repo.getTransactionEvents(forceRefresh: forceRefresh);
       state = AsyncValue.data(list);
     } catch (e, st) {
-      state = AsyncValue.error(e, st);
+      if (state is AsyncData && (state.value?.isNotEmpty ?? false)) {
+        // Keep existing cached data on background error
+      } else {
+        state = AsyncValue.error(e, st);
+      }
     }
   }
 
@@ -146,6 +162,75 @@ final eventsNotifierProvider =
     StateNotifierProvider<EventsNotifier, AsyncValue<List<TransactionEvent>>>((ref) {
   final repo = ref.watch(repositoryProvider);
   return EventsNotifier(repo);
+});
+
+class DailySummary {
+  final String dateKey; // YYYY-MM-DD
+  final double todaySales;
+  final double todayPurchases;
+
+  const DailySummary({
+    required this.dateKey,
+    required this.todaySales,
+    required this.todayPurchases,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'dateKey': dateKey,
+        'todaySales': todaySales,
+        'todayPurchases': todayPurchases,
+      };
+
+  factory DailySummary.fromJson(Map<String, dynamic> json) => DailySummary(
+        dateKey: json['dateKey'] as String? ?? '',
+        todaySales: (json['todaySales'] as num? ?? 0.0).toDouble(),
+        todayPurchases: (json['todayPurchases'] as num? ?? 0.0).toDouble(),
+      );
+}
+
+bool isTodayLocal(DateTime dt) {
+  if (dt.millisecondsSinceEpoch == 0) return false;
+  final nowLocal = DateTime.now().toLocal();
+  final local = dt.toLocal();
+  return local.year == nowLocal.year &&
+      local.month == nowLocal.month &&
+      local.day == nowLocal.day;
+}
+
+String getTodayDateKey() {
+  final now = DateTime.now().toLocal();
+  return '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+}
+
+final dailySummaryProvider = Provider<DailySummary>((ref) {
+  final eventsAsync = ref.watch(eventsNotifierProvider);
+  final todayKey = getTodayDateKey();
+
+  double sales = 0.0;
+  double purchases = 0.0;
+
+  final events = eventsAsync.value ?? [];
+  for (final e in events) {
+    if (isTodayLocal(e.date)) {
+      if (e.type == LedgerType.sale) {
+        sales += e.totalAmount;
+      } else if (e.type == LedgerType.purchase) {
+        purchases += e.totalAmount;
+      }
+    }
+  }
+
+  final summary = DailySummary(
+    dateKey: todayKey,
+    todaySales: sales,
+    todayPurchases: purchases,
+  );
+
+  SharedPreferences.getInstance().then((prefs) {
+    prefs.setString('cached_daily_summary', jsonEncode(summary.toJson()));
+  }).catchError((_) {});
+
+  return summary;
 });
 
 final attributesProvider = FutureProvider<Map<String, List<String>>>((ref) async {
@@ -209,6 +294,35 @@ final brandsProvider = StateNotifierProvider<BrandsNotifier, List<String>>((ref)
   return BrandsNotifier(repo);
 });
 
+final syncRefreshProvider = Provider<void>((ref) {
+  final repo = ref.watch(repositoryProvider);
+  if (repo is ApiStoreRepository) {
+    final engine = OfflineSyncEngine();
+    engine.onSyncCompleted = () {
+      repo.clearLastFetchedAt();
+      ref.invalidate(eventsNotifierProvider);
+      ref.invalidate(productsNotifierProvider);
+      ref.invalidate(ledgerNotifierProvider);
+    };
+    engine.onReachabilityChanged = () {
+      repo.clearLastFetchedAt();
+      ref.invalidate(eventsNotifierProvider);
+      ref.invalidate(productsNotifierProvider);
+      ref.invalidate(ledgerNotifierProvider);
+    };
+  }
+});
+
+bool isDataStale(WidgetRef ref) {
+  final repo = ref.read(repositoryProvider);
+  if (repo is ApiStoreRepository) {
+    final last = repo.lastFetchedAt;
+    if (last == null) return true;
+    return DateTime.now().difference(last) > const Duration(seconds: 45);
+  }
+  return false;
+}
+
 class LedgerNotifier extends StateNotifier<AsyncValue<List<LedgerEntry>>> {
   final StoreRepository _repo;
 
@@ -216,13 +330,19 @@ class LedgerNotifier extends StateNotifier<AsyncValue<List<LedgerEntry>>> {
     loadLedger();
   }
 
-  Future<void> loadLedger() async {
-    state = const AsyncValue.loading();
+  Future<void> loadLedger({bool forceRefresh = false}) async {
+    if (state is! AsyncData) {
+      state = const AsyncValue.loading();
+    }
     try {
-      final list = await _repo.getLedger();
+      final list = await _repo.getLedger(forceRefresh: forceRefresh);
       state = AsyncValue.data(list);
     } catch (e, st) {
-      state = AsyncValue.error(e, st);
+      if (state is AsyncData && (state.value?.isNotEmpty ?? false)) {
+        // Keep existing cached data on background error
+      } else {
+        state = AsyncValue.error(e, st);
+      }
     }
   }
 }

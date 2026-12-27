@@ -65,6 +65,10 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
                         await ref.read(productsNotifierProvider.notifier).loadProducts();
                         await ref.read(ledgerNotifierProvider.notifier).loadLedger();
 
+                        ref.invalidate(eventsNotifierProvider);
+                        ref.invalidate(productsNotifierProvider);
+                        ref.invalidate(ledgerNotifierProvider);
+
                         if (mounted) {
                           nav.pop(); // Close dialog
                           rootNav.pop(); // Pop back to Events list

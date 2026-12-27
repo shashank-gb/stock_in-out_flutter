@@ -141,7 +141,10 @@ class _ProductPickerScreenState extends ConsumerState<ProductPickerScreen> {
           Expanded(
             child: productsAsync.when(
               data: (products) {
-                final activeProducts = products.where((p) => p.isActive).toList();
+                var activeProducts = products.where((p) => p.isActive).toList();
+                if (!widget.isPurchase) {
+                  activeProducts = activeProducts.where((p) => p.currentStock > 0).toList();
+                }
 
                 final filtered = activeProducts.where((p) {
                   if (_showOnlyLowStock && !p.isLowStock) return false;
