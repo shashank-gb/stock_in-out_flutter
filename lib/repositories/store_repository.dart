@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
+import '../models/ai_chat_response.dart';
 import '../models/product.dart';
 import '../services/offline_sync_service.dart';
 
@@ -30,6 +31,7 @@ abstract class StoreRepository {
   Future<LedgerEntry> adjustStock(String productId, double delta, String reason);
   Future<List<LedgerEntry>> getLedger({bool forceRefresh = false});
   Stream<String> chatWithAgent(String message);
+  Future<AiChatResponse> askAi(String question, {String language = 'en'});
 }
 
 class MockStoreRepository implements StoreRepository {
@@ -598,6 +600,76 @@ class MockStoreRepository implements StoreRepository {
       }
     }
   }
+
+  @override
+  Future<AiChatResponse> askAi(String question, {String language = 'en'}) async {
+    await Future.delayed(const Duration(milliseconds: 300));
+    final lower = question.toLowerCase();
+
+    if (lower.contains('sales') || lower.contains('purchase') || lower.contains('summary')) {
+      final totalSales = _ledger
+          .where((l) => l.type == LedgerType.sale)
+          .fold<double>(0.0, (s, l) => s + l.amount);
+      final totalPurchases = _ledger
+          .where((l) => l.type == LedgerType.purchase)
+          .fold<double>(0.0, (s, l) => s + l.amount);
+
+      return AiChatResponse(
+        message: 'Retrieves total sales and total purchases grouped by transaction type.',
+        chartType: 'BAR',
+        chartTitle: 'Sales and Purchases Summary',
+        xAxisKey: 'transaction_type',
+        yAxisKeys: const ['total_amount'],
+        data: [
+          {'transaction_type': 'SALE', 'total_amount': totalSales > 0 ? totalSales : 3850.00},
+          {'transaction_type': 'PURCHASE', 'total_amount': totalPurchases > 0 ? totalPurchases : 8500.00},
+        ],
+        executedSql: "SELECT type AS transaction_type, ROUND(SUM(total_amount), 2) AS total_amount FROM transactions WHERE type IN ('SALE', 'PURCHASE') GROUP BY type",
+      );
+    } else if (lower.contains('low') || lower.contains('alert') || lower.contains('stock')) {
+      final lowStockItems = _products.where((p) => p.isLowStock).toList();
+      return AiChatResponse(
+        message: 'List of utensil products with current stock below alert threshold.',
+        chartType: 'BAR',
+        chartTitle: 'Low Stock Quantities',
+        xAxisKey: 'product_name',
+        yAxisKeys: const ['current_stock'],
+        data: lowStockItems
+            .map((p) => {'product_name': p.name, 'current_stock': p.currentStock})
+            .toList(),
+        executedSql: "SELECT name AS product_name, current_stock FROM products WHERE current_stock <= min_stock_alert",
+      );
+    } else if (lower.contains('metal') || lower.contains('value') || lower.contains('valuation')) {
+      final map = <String, double>{};
+      for (final p in _products) {
+        map[p.material] = (map[p.material] ?? 0) + p.stockValuation;
+      }
+      return AiChatResponse(
+        message: 'Breakdown of total inventory valuation by metal material.',
+        chartType: 'PIE',
+        chartTitle: 'Valuation by Metal Type',
+        xAxisKey: 'material',
+        yAxisKeys: const ['valuation'],
+        data: map.entries
+            .map((e) => {'material': e.key, 'valuation': e.value})
+            .toList(),
+        executedSql: "SELECT material, SUM(current_stock * cost_price) AS valuation FROM products GROUP BY material",
+      );
+    } else {
+      final totalVal = _products.fold<double>(0.0, (s, p) => s + p.stockValuation);
+      return AiChatResponse(
+        message: 'Total catalog valuation across active utensil inventory.',
+        chartType: 'KPI',
+        chartTitle: 'Total Catalog Valuation',
+        xAxisKey: 'total',
+        yAxisKeys: const ['valuation'],
+        data: [
+          {'valuation': totalVal},
+        ],
+        executedSql: "SELECT ROUND(SUM(current_stock * cost_price), 2) AS valuation FROM products WHERE is_active = true",
+      );
+    }
+  }
 }
 
 class ApiStoreRepository implements StoreRepository {
@@ -942,13 +1014,80 @@ class ApiStoreRepository implements StoreRepository {
     final key = 'POST:/transactions:${jsonEncode(request.toJson())}';
     return _deduplicatedMutation<List<LedgerEntry>>(key, (idempotencyKey) async {
       final engine = OfflineSyncEngine();
+      final resolvedIds = await engine.getResolvedIdsMap();
+      final cachedProducts = await engine.loadSnapshot('cached_products');
+
+      bool hasUnsyncedLocalProduct = false;
+      final List<TransactionItemRequest> sanitizedItems = [];
+
+      for (final item in request.items) {
+        var pid = item.productId;
+        if (pid.startsWith('local_')) {
+          if (resolvedIds.containsKey(pid)) {
+            pid = resolvedIds[pid]!;
+          } else {
+            final pMatch = cachedProducts.firstWhere(
+              (p) => (p['id'] == pid || p['name'] == item.productName) && p['id'] != null && !(p['id'].toString().startsWith('local_')),
+              orElse: () => {},
+            );
+            if (pMatch.isNotEmpty && pMatch['id'] != null) {
+              pid = pMatch['id'].toString();
+            } else {
+              hasUnsyncedLocalProduct = true;
+            }
+          }
+        }
+
+        sanitizedItems.add(TransactionItemRequest(
+          productId: pid,
+          productName: item.productName,
+          quantity: item.quantity,
+          unit: item.unit,
+          unitPrice: item.unitPrice,
+        ));
+      }
+
+      final sanitizedRequest = TransactionRequest(
+        type: request.type,
+        items: sanitizedItems,
+        partyName: request.partyName,
+        note: request.note,
+      );
+
+      if (hasUnsyncedLocalProduct) {
+        await engine.enqueueOperation(SyncOperation(
+          opId: idempotencyKey,
+          type: 'CREATE_TRANSACTION',
+          endpoint: '/transactions',
+          method: 'POST',
+          payload: sanitizedRequest.toJson(),
+          createdAt: DateTime.now(),
+        ));
+
+        // Optimistically apply stock movements to cached products
+        final isSale = request.type.toUpperCase() == 'SALE';
+        for (final item in sanitizedRequest.items) {
+          final pIdx = cachedProducts.indexWhere((p) => p['id'] == item.productId);
+          if (pIdx >= 0) {
+            final p = Product.fromJson(cachedProducts[pIdx]);
+            final newStock = isSale
+                ? (p.currentStock - item.quantity).clamp(0.0, double.infinity)
+                : p.currentStock + item.quantity;
+            cachedProducts[pIdx] = p.copyWith(currentStock: newStock).toJson();
+          }
+        }
+        await engine.saveSnapshot('cached_products', cachedProducts);
+
+        return [];
+      }
+
       try {
         final options = Options(
           sendTimeout: const Duration(seconds: 6),
           receiveTimeout: const Duration(seconds: 1),
           headers: {'X-Idempotency-Key': idempotencyKey},
         );
-        final response = await dio.post('/transactions', data: request.toJson(), options: options);
+        final response = await dio.post('/transactions', data: sanitizedRequest.toJson(), options: options);
         final List list = _extractList(response.data);
         return list.map((json) => LedgerEntry.fromJson(json as Map<String, dynamic>)).toList();
       } on DioException catch (e) {
@@ -959,14 +1098,13 @@ class ApiStoreRepository implements StoreRepository {
             type: 'CREATE_TRANSACTION',
             endpoint: '/transactions',
             method: 'POST',
-            payload: request.toJson(),
+            payload: sanitizedRequest.toJson(),
             createdAt: DateTime.now(),
           ));
 
           // Optimistically apply stock movements to cached products
           final isSale = request.type.toUpperCase() == 'SALE';
-          final cachedProducts = await engine.loadSnapshot('cached_products');
-          for (final item in request.items) {
+          for (final item in sanitizedRequest.items) {
             final pIdx = cachedProducts.indexWhere((p) => p['id'] == item.productId);
             if (pIdx >= 0) {
               final p = Product.fromJson(cachedProducts[pIdx]);
@@ -1335,33 +1473,115 @@ class ApiStoreRepository implements StoreRepository {
     final online = await engine.checkOnline();
     if (!online) {
       yield '🤖 **Offline Mode Notice**\n'
-          'AI Assistant requires an active internet connection. Your local inventory, transactions, and stock adjustments continue working offline and will sync automatically when back online.';
+          'AI Assistant requires an active internet connection. Your local inventory, transactions, and stock adjustments continue working offline.';
       return;
     }
 
     try {
-      final response = await dio.post<ResponseBody>(
-        '/agent/chat',
-        data: {'message': message},
-        options: Options(responseType: ResponseType.stream),
+      final response = await dio.post(
+        '/ai/ask',
+        data: {'question': message},
+        options: Options(
+          sendTimeout: const Duration(seconds: 15),
+          receiveTimeout: const Duration(seconds: 30),
+        ),
       );
 
-      final stream = response.data?.stream;
-      if (stream != null) {
-        await for (final chunk in stream.cast<List<int>>().transform(utf8.decoder)) {
-          final lines = chunk.split('\n');
-          for (final line in lines) {
-            if (line.startsWith('data:')) {
-              yield line.substring(5).trim();
-            } else if (line.isNotEmpty) {
-              yield line;
-            }
+      final dynamic data = response.data;
+      String? answer;
+
+      if (data is Map) {
+        final mapData = (data.containsKey('data') && data['data'] is Map)
+            ? Map<String, dynamic>.from(data['data'] as Map)
+            : Map<String, dynamic>.from(data);
+        answer = mapData['answer']?.toString() ?? mapData['response']?.toString() ?? mapData['message']?.toString() ?? mapData['text']?.toString();
+      } else if (data is String) {
+        try {
+          final parsed = jsonDecode(data);
+          if (parsed is Map) {
+            answer = parsed['answer']?.toString() ?? parsed['response']?.toString() ?? parsed['message']?.toString() ?? parsed['text']?.toString();
+          } else {
+            answer = data;
           }
+        } catch (_) {
+          answer = data;
         }
       }
-    } catch (_) {
-      yield '🤖 **Offline Mode Notice**\n'
-          'AI Assistant requires an active internet connection. Your local inventory, transactions, and stock adjustments continue working offline.';
+
+      if (answer != null && answer.trim().isNotEmpty) {
+        final words = answer.trim().split(' ');
+        for (final word in words) {
+          yield '$word ';
+          await Future.delayed(const Duration(milliseconds: 15));
+        }
+      } else {
+        yield 'No response answer returned from AI Assistant.';
+      }
+    } on DioException catch (e) {
+      if (_isNetworkOrServerDownError(e)) {
+        yield '🤖 **Offline Mode Notice**\n'
+            'AI Assistant requires an active internet connection. Your local inventory and transactions continue working offline.';
+      } else {
+        var msg = e.message ?? 'AI Assistant request failed';
+        if (e.response?.data is Map && e.response?.data['message'] != null) {
+          msg = e.response?.data['message'].toString() ?? msg;
+        } else if (e.response?.data is Map && e.response?.data['error'] != null) {
+          msg = e.response?.data['error'].toString() ?? msg;
+        }
+        yield '⚠️ **Error**: $msg';
+      }
+    } catch (e) {
+      yield '⚠️ **Error**: $e';
+    }
+  }
+
+  @override
+  Future<AiChatResponse> askAi(String question, {String language = 'en'}) async {
+    final engine = OfflineSyncEngine();
+    final online = await engine.checkOnline();
+    if (!online) {
+      throw ApiException('Offline Mode: AI Analytics requires an active internet connection.');
+    }
+
+    try {
+      final response = await dio.post(
+        '/ai/ask',
+        data: {
+          'question': question.trim(),
+          'language': language,
+        },
+        options: Options(
+          sendTimeout: const Duration(seconds: 15),
+          receiveTimeout: const Duration(seconds: 30),
+        ),
+      );
+
+      engine.updateReachability(true, 'Online');
+
+      final dynamic data = response.data;
+      if (data is Map<String, dynamic>) {
+        return AiChatResponse.fromJson(data);
+      } else if (data is String) {
+        final parsed = jsonDecode(data);
+        if (parsed is Map<String, dynamic>) {
+          return AiChatResponse.fromJson(parsed);
+        }
+      }
+      throw ApiException('Invalid AI response format.');
+    } on DioException catch (e) {
+      if (_isNetworkOrServerDownError(e)) {
+        engine.updateReachability(false, 'Server unreachable');
+        throw ApiException('AI Service unreachable. Please check backend connection.');
+      }
+      var msg = e.message ?? 'AI Assistant query failed';
+      if (e.response?.data is Map && e.response?.data['message'] != null) {
+        msg = e.response?.data['message'].toString() ?? msg;
+      } else if (e.response?.data is Map && e.response?.data['error'] != null) {
+        msg = e.response?.data['error'].toString() ?? msg;
+      }
+      throw ApiException(msg);
+    } catch (e) {
+      throw ApiException('AI Assistant Error: $e');
     }
   }
 }

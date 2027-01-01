@@ -9,8 +9,8 @@ import '../services/offline_sync_service.dart';
 /// Flip these boolean flags in code during testing/development.
 final useMockDataProvider = StateProvider<bool>((ref) => false);
 final emptyMockDataProvider = StateProvider<bool>((ref) => false);
-final apiBaseUrlProvider = StateProvider<String>((ref) => 'https://stock-in-out-okgz.onrender.com/api/v1');
-// final apiBaseUrlProvider = StateProvider<String>((ref) => 'http://192.168.1.34:8080/api/v1');
+// final apiBaseUrlProvider = StateProvider<String>((ref) => 'https://stock-in-out-okgz.onrender.com/api/v1');
+final apiBaseUrlProvider = StateProvider<String>((ref) => 'http://192.168.1.35:8080/api/v1');
 
 final repositoryProvider = Provider<StoreRepository>((ref) {
   final useMock = ref.watch(useMockDataProvider);

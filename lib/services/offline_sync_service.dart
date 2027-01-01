@@ -205,6 +205,8 @@ class OfflineSyncEngine {
 
   // --- PERSISTED TEMP ID RESOLUTION MAP ---
 
+  Future<Map<String, String>> getResolvedIdsMap() => _loadResolvedIds();
+
   Future<Map<String, String>> _loadResolvedIds() async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -327,7 +329,7 @@ class OfflineSyncEngine {
     await syncPendingOperations(dio);
   }
 
-  // --- FIFO REPLAY LOOP WITH ID REMAPPING ---
+  // --- FIFO REPLAY LOOP WITH ID REMAPPING & SYNC ORDER ENFORCEMENT ---
 
   Future<void> syncPendingOperations(Dio dio) async {
     if (_isSyncing) return;
@@ -343,6 +345,13 @@ class OfflineSyncEngine {
       final resolvedIds = await _loadResolvedIds();
       final cachedProducts = await loadSnapshot('cached_products');
       List<SyncOperation> queue = await getQueue();
+
+      // Enforce Sync Order: CREATE_PRODUCT operations run first!
+      queue.sort((a, b) {
+        if (a.type == 'CREATE_PRODUCT' && b.type != 'CREATE_PRODUCT') return -1;
+        if (a.type != 'CREATE_PRODUCT' && b.type == 'CREATE_PRODUCT') return 1;
+        return a.createdAt.compareTo(b.createdAt);
+      });
 
       int i = 0;
       while (i < queue.length) {
@@ -403,6 +412,15 @@ class OfflineSyncEngine {
                 resolvedIds[op.tempId!] = realId;
                 await _saveResolvedIds(resolvedIds);
                 await _remapLocalSnapshotProduct(op.tempId!, realId);
+
+                // Immediately rewrite all remaining queued operations with realId
+                for (int k = i + 1; k < queue.length; k++) {
+                  var itemOp = queue[k];
+                  var ep = itemOp.endpoint.replaceAll(op.tempId!, realId);
+                  var payload = _sanitizePayload(itemOp.payload, resolvedIds, cachedProducts);
+                  queue[k] = itemOp.copyWith(endpoint: ep, payload: payload);
+                }
+                await _saveQueue(queue);
               }
             }
 

@@ -183,6 +183,27 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       }
                     },
                   ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    value: settings.aiLanguage,
+                    decoration: const InputDecoration(
+                      labelText: 'AI Assistant Language',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                    items: const [
+                      DropdownMenuItem(value: 'en', child: Text('English')),
+                      DropdownMenuItem(value: 'kn', child: Text('ಕನ್ನಡ (Kannada)')),
+                      DropdownMenuItem(value: 'hi', child: Text('हिन्दी (Hindi)')),
+                      DropdownMenuItem(value: 'ta', child: Text('தமிழ் (Tamil)')),
+                      DropdownMenuItem(value: 'te', child: Text('తెలుగు (Telugu)')),
+                    ],
+                    onChanged: (val) {
+                      if (val != null) {
+                        ref.read(settingsProvider.notifier).updateAiLanguage(val);
+                      }
+                    },
+                  ),
                 ],
               ),
             ),

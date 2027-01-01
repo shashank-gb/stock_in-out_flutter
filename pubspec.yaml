@@ -45,6 +45,7 @@ dependencies:
   pdf: ^3.10.8
   share_plus: ^9.0.0
   path_provider: ^2.1.3
+  fl_chart: ^0.68.0
 
 dev_dependencies:
   flutter_test:

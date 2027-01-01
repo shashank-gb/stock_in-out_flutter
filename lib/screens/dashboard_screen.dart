@@ -4,8 +4,8 @@ import 'package:intl/intl.dart';
 import '../providers/store_providers.dart';
 import '../services/offline_sync_service.dart';
 import '../theme/app_theme.dart';
-import '../widgets/agent_chat_sheet.dart';
 import '../widgets/product_identity_card.dart';
+import 'ai_chat_screen.dart';
 import 'create_transaction_screen.dart';
 import 'product_detail_screen.dart';
 import 'settings_screen.dart';
@@ -79,13 +79,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
               backgroundColor: const Color(0xFFCCFBF1),
               side: BorderSide.none,
               onPressed: () {
-                showModalBottomSheet(
-                  context: context,
-                  isScrollControlled: true,
-                  shape: const RoundedRectangleBorder(
-                    borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-                  ),
-                  builder: (_) => const AgentChatSheet(),
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const AiChatScreen()),
                 );
               },
             ),

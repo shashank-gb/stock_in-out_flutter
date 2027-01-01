@@ -54,6 +54,7 @@ class SettingsState {
   final String shopAddress;
   final String upiOrPaymentNote;
   final String footerTerms;
+  final String aiLanguage;
 
   const SettingsState({
     this.eventHistoryFilter = EventHistoryFilter.last30Days,
@@ -65,6 +66,7 @@ class SettingsState {
     this.shopAddress = '',
     this.upiOrPaymentNote = '',
     this.footerTerms = '* This is an estimate/quotation only, not a tax invoice. Prices subject to change.',
+    this.aiLanguage = 'en',
   });
 
   SettingsState copyWith({
@@ -77,6 +79,7 @@ class SettingsState {
     String? shopAddress,
     String? upiOrPaymentNote,
     String? footerTerms,
+    String? aiLanguage,
   }) {
     return SettingsState(
       eventHistoryFilter: eventHistoryFilter ?? this.eventHistoryFilter,
@@ -88,6 +91,7 @@ class SettingsState {
       shopAddress: shopAddress ?? this.shopAddress,
       upiOrPaymentNote: upiOrPaymentNote ?? this.upiOrPaymentNote,
       footerTerms: footerTerms ?? this.footerTerms,
+      aiLanguage: aiLanguage ?? this.aiLanguage,
     );
   }
 
@@ -101,6 +105,7 @@ class SettingsState {
         'shopAddress': shopAddress,
         'upiOrPaymentNote': upiOrPaymentNote,
         'footerTerms': footerTerms,
+        'aiLanguage': aiLanguage,
       };
 
   factory SettingsState.fromJson(Map<String, dynamic> json) {
@@ -114,6 +119,7 @@ class SettingsState {
       shopAddress: json['shopAddress'] as String? ?? '',
       upiOrPaymentNote: json['upiOrPaymentNote'] as String? ?? '',
       footerTerms: json['footerTerms'] as String? ?? '* This is an estimate/quotation only, not a tax invoice. Prices subject to change.',
+      aiLanguage: json['aiLanguage'] as String? ?? 'en',
     );
   }
 }
@@ -166,6 +172,10 @@ class SettingsNotifier extends StateNotifier<SettingsState> {
 
   void updateCustomPill2(double? val) {
     _persist(state.copyWith(customPill2: val));
+  }
+
+  void updateAiLanguage(String lang) {
+    _persist(state.copyWith(aiLanguage: lang));
   }
 
   void updatePdfTemplate({
